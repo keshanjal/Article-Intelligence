@@ -40,6 +40,7 @@ export default function App() {
 
   const fileInputRef = useRef(null);
   const resultsRef = useRef(null);
+const audioRef = useRef(null);
 
   const languages = [
     'Arabic', 'Bengali', 'Chinese (Mandarin)', 'English', 'French', 
@@ -74,11 +75,11 @@ useEffect(() => {
   }
 }, []);
 
-  useEffect(() => {
+useEffect(() => {
     return () => {
-      window.speechSynthesis.cancel();
+      stopSpeech();
     };
-  }, [currentSummary]);
+  }, [currentSummary, inputMode]);
 
   const showToast = (message, type = 'success') => {
     setToast({ show: true, message, type });
@@ -101,28 +102,59 @@ useEffect(() => {
     }
   };
 
-  const handleSpeak = () => {
+  const stopSpeech = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    setIsSpeaking(false);
+  };
+
+  const handleSpeak = async () => {
     if (!currentSummary?.summary) return;
     if (isSpeaking) {
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
+      stopSpeech();
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(currentSummary.summary);
-    const langCodeMap = {
-      'Arabic': 'ar-SA', 'Bengali': 'bn-IN', 'Chinese (Mandarin)': 'zh-CN',
-      'English': 'en-US', 'French': 'fr-FR', 'German': 'de-DE',
-      'Gujarati': 'gu-IN', 'Hindi': 'hi-IN', 'Italian': 'it-IT',
-      'Japanese': 'ja-JP', 'Kannada': 'kn-IN', 'Korean': 'ko-KR',
-      'Malayalam': 'ml-IN', 'Marathi': 'mr-IN', 'Portuguese': 'pt-BR',
-      'Punjabi': 'pa-IN', 'Russian': 'ru-RU', 'Spanish': 'es-ES',
-      'Tamil': 'ta-IN', 'Telugu': 'te-IN', 'Urdu': 'ur-IN'
-    };
-    utterance.lang = langCodeMap[language] || 'en-US';
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => { setIsSpeaking(false); showToast('Audio playback interrupted', 'error'); };
-    window.speechSynthesis.speak(utterance);
+
     setIsSpeaking(true);
+    try {
+      const API_BASE = import.meta.env.DEV
+  ? 'http://127.0.0.1:8000'
+  : 'https://article-intelligence-api.onrender.com';
+
+const response = await fetch(`${API_BASE}/api/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: currentSummary.summary, language }),
+      });
+
+      if (!response.ok) throw new Error('TTS request failed');
+
+      const audioBlob = await response.blob();
+      const audioUrl = URL.createObjectURL(audioBlob);
+      const audio = new Audio(audioUrl);
+
+      audio.onended = () => {
+        URL.revokeObjectURL(audioUrl);
+        audioRef.current = null;
+        setIsSpeaking(false);
+      };
+
+      audio.onerror = () => {
+        URL.revokeObjectURL(audioUrl);
+        audioRef.current = null;
+        setIsSpeaking(false);
+        showToast('Audio playback failed', 'error');
+      };
+
+      audioRef.current = audio;
+      await audio.play();
+    } catch (err) {
+      setIsSpeaking(false);
+      showToast('Could not generate audio', 'error');
+    }
   };
 
   const handleDownloadTxt = () => {
@@ -288,7 +320,7 @@ useEffect(() => {
       }, 1000);
     }, 250);
   };
-  
+
   const handleDismiss = () => {
     // Clear only the current tab's data
     setSummaries(prev => ({ ...prev, [inputMode]: null }));
@@ -296,8 +328,7 @@ useEffect(() => {
     setChatHistories(prev => ({ ...prev, [inputMode]: [] }));
     setChatInputs(prev => ({ ...prev, [inputMode]: '' }));
     
-    window.speechSynthesis.cancel();
-    setIsSpeaking(false);
+    stopSpeech();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -322,8 +353,7 @@ useEffect(() => {
     if (inputMode === 'url' && !urlInput.trim()) return;
     if (inputMode === 'file' && !selectedFile) return;
 
-    window.speechSynthesis.cancel();
-    setIsSpeaking(false);
+    stopSpeech();
     setIsLoading(true);
     setCopied(false);
     
