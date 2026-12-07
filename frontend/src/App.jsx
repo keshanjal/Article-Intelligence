@@ -7,6 +7,10 @@ import {
   MessageSquare, Send, Trash2, X, Monitor
 } from 'lucide-react';
 
+const API_BASE = import.meta.env.DEV
+  ? 'http://127.0.0.1:8000'
+  : 'https://article-intelligence-api.onrender.com';
+
 export default function App() {
   const [inputMode, setInputMode] = useState('text');
   
@@ -37,10 +41,12 @@ export default function App() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isChatting, setIsChatting] = useState(false);
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
+  const [isGeneratingAudio, setIsGeneratingAudio] = useState(false);
 
   const fileInputRef = useRef(null);
   const resultsRef = useRef(null);
 const audioRef = useRef(null);
+const ttsAbortRef = useRef(null);
 
   const languages = [
     'Arabic', 'Bengali', 'Chinese (Mandarin)', 'English', 'French', 
@@ -103,36 +109,43 @@ useEffect(() => {
   };
 
   const stopSpeech = () => {
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
+    setIsGeneratingAudio(false);
     setIsSpeaking(false);
   };
 
   const handleSpeak = async () => {
     if (!currentSummary?.summary) return;
-    if (isSpeaking) {
+    if (isSpeaking || isGeneratingAudio) {
       stopSpeech();
       return;
     }
 
-    setIsSpeaking(true);
-    try {
-      const API_BASE = import.meta.env.DEV
-  ? 'http://127.0.0.1:8000'
-  : 'https://article-intelligence-api.onrender.com';
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    setIsGeneratingAudio(true);
 
-const response = await fetch(`${API_BASE}/api/tts`, {
+    try {
+      const response = await fetch(`${API_BASE}/api/tts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: currentSummary.summary, language }),
+        signal: controller.signal,
       });
 
       if (!response.ok) throw new Error('TTS request failed');
 
       const audioBlob = await response.blob();
+      if (controller.signal.aborted) return;
+
       const audioUrl = URL.createObjectURL(audioBlob);
       const audio = new Audio(audioUrl);
 
@@ -150,10 +163,16 @@ const response = await fetch(`${API_BASE}/api/tts`, {
       };
 
       audioRef.current = audio;
+      ttsAbortRef.current = null;
+      setIsGeneratingAudio(false);
+      setIsSpeaking(true);
       await audio.play();
     } catch (err) {
+      if (err.name !== 'AbortError') {
+        showToast('Could not generate audio', 'error');
+      }
+      setIsGeneratingAudio(false);
       setIsSpeaking(false);
-      showToast('Could not generate audio', 'error');
     }
   };
 
@@ -632,9 +651,33 @@ const response = await fetch(`${API_BASE}/api/tts`, {
                 </div>
                 
                 <div className="flex flex-wrap gap-2">
-                  <button onClick={handleSpeak} className="flex items-center space-x-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-blue-700 rounded-xl transition-colors">
-                    {isSpeaking ? <><Square className="w-4 h-4" /><span>Stop</span></> : <><Volume2 className="w-4 h-4" /><span>Listen</span></>}
-                  </button>
+                  <button
+  onClick={handleSpeak}
+  className={`flex items-center space-x-1.5 px-3.5 py-2 text-sm font-medium rounded-xl transition-colors ${
+    isGeneratingAudio
+      ? 'bg-blue-50 text-blue-700'
+      : isSpeaking
+      ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+      : 'text-slate-700 bg-slate-100 hover:bg-blue-50 hover:text-blue-700'
+  }`}
+>
+  {isGeneratingAudio ? (
+    <>
+      <Loader2 className="w-4 h-4 animate-spin" />
+      <span>Generating...</span>
+    </>
+  ) : isSpeaking ? (
+    <>
+      <Square className="w-4 h-4" />
+      <span>Stop</span>
+    </>
+  ) : (
+    <>
+      <Volume2 className="w-4 h-4" />
+      <span>Listen</span>
+    </>
+  )}
+</button>
                   <button onClick={handleDownloadTxt} className="flex items-center space-x-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors">
                     <FileText className="w-4 h-4 text-slate-500" /> <span className="hidden sm:inline">TXT</span>
                   </button>
