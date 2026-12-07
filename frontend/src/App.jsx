@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
-import html2pdf from 'html2pdf.js';
+
 import { 
   FileText, Link as LinkIcon, Upload, Globe, ArrowRight, Copy, Check, Loader2, 
   Volume2, Square, FileDown, Sparkles, CheckCircle2, XCircle, Brain, Activity, BookOpen,
@@ -138,15 +138,157 @@ useEffect(() => {
   };
 
   const handleDownloadPdf = () => {
-    const element = document.getElementById('summary-content');
-    const opt = {
-      margin: 0.5, filename: `${language}_Dashboard.pdf`,
-      image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2 },
-      jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' }
-    };
-    html2pdf().set(opt).from(element).save().then(() => showToast('PDF downloaded successfully!'));
-  };
+    if (!currentSummary) return;
 
+    const summaryEl = document.getElementById('summary-content');
+    if (!summaryEl) return;
+
+    const isRtl = ['Arabic', 'Urdu'].includes(language);
+    const fileTitle = `${language}_Dashboard`;
+
+    // Create a hidden iframe for isolated, clean printing
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(`
+      <!DOCTYPE html>
+      <html lang="en" dir="${isRtl ? 'rtl' : 'ltr'}">
+        <head>
+          <meta charset="UTF-8" />
+          <title>${fileTitle}</title>
+          <style>
+            @page {
+              margin: 18mm;
+              size: A4;
+            }
+            body {
+              font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+              color: #1e293b;
+              line-height: 1.65;
+              margin: 0;
+              padding: 0;
+            }
+            .header {
+              border-bottom: 2px solid #e2e8f0;
+              padding-bottom: 12px;
+              margin-bottom: 20px;
+            }
+            .header h1 {
+              margin: 0 0 4px 0;
+              font-size: 22px;
+              color: #2563eb;
+            }
+            .header p {
+              margin: 0;
+              font-size: 13px;
+              color: #64748b;
+            }
+            .meta-row {
+              display: flex;
+              gap: 12px;
+              margin-bottom: 20px;
+              flex-wrap: wrap;
+            }
+            .meta-badge {
+              background: #f8fafc;
+              border: 1px solid #e2e8f0;
+              border-radius: 6px;
+              padding: 6px 12px;
+              font-size: 13px;
+            }
+            h3 {
+              font-size: 16px;
+              color: #0f172a;
+              border-bottom: 1px solid #e2e8f0;
+              padding-bottom: 6px;
+              margin-top: 22px;
+              margin-bottom: 10px;
+            }
+            ul, ol {
+              padding-inline-start: 20px;
+            }
+            li {
+              margin-bottom: 8px;
+              break-inside: avoid;
+            }
+            .vocab-box {
+              background: #eff6ff;
+              border: 1px solid #dbeafe;
+              border-radius: 8px;
+              padding: 14px 18px;
+              margin-top: 24px;
+              break-inside: avoid;
+            }
+            .vocab-term {
+              font-weight: 700;
+              color: #0f172a;
+              display: block;
+            }
+            .vocab-def {
+              color: #475569;
+              font-size: 13px;
+            }
+            svg {
+              display: none;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <h1>${language} Analysis</h1>
+            <p>${summaryLength} • ${readingLevel}</p>
+          </div>
+          <div class="meta-row">
+            <div class="meta-badge"><strong>Sentiment:</strong> ${currentSummary.sentiment || 'N/A'}</div>
+            <div class="meta-badge"><strong>Tone:</strong> ${currentSummary.tone || 'N/A'}</div>
+          </div>
+          <div class="content">
+            ${summaryEl.querySelector('.prose')?.innerHTML || ''}
+          </div>
+          ${
+            currentSummary.key_terms && currentSummary.key_terms.length > 0
+              ? `
+            <div class="vocab-box">
+              <h3 style="margin-top: 0; border: none; color: #1e40af;">Key Vocabulary</h3>
+              <ul style="list-style: none; padding: 0; margin: 0;">
+                ${currentSummary.key_terms
+                  .map(
+                    (item) => `
+                  <li style="margin-bottom: 10px;">
+                    <span class="vocab-term">${item.term}</span>
+                    <span class="vocab-def">${item.definition}</span>
+                  </li>
+                `
+                  )
+                  .join('')}
+              </ul>
+            </div>
+          `
+              : ''
+          }
+        </body>
+      </html>
+    `);
+    doc.close();
+
+    // Trigger print once content is ready, then clean up the iframe
+    iframe.contentWindow.focus();
+    setTimeout(() => {
+      iframe.contentWindow.print();
+      setTimeout(() => {
+        document.body.removeChild(iframe);
+      }, 1000);
+    }, 250);
+  };
+  
   const handleDismiss = () => {
     // Clear only the current tab's data
     setSummaries(prev => ({ ...prev, [inputMode]: null }));
