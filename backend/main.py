@@ -32,7 +32,7 @@ app.add_middleware(
 )
 
 # Create tables on startup (fine for initial rollout; use Alembic later)
-Base.metadata.create_all(bind=engine)
+# Base.metadata.create_all(bind=engine)
 app.include_router(auth_router)
 
 
@@ -105,6 +105,7 @@ async def get_or_create_summary(
         length_format=length_format,
         reading_level=reading_level,
     )
+    parsed_json = json.loads(raw_summary)
 
     clean_json_str = raw_summary.replace("```json", "").replace("```", "").strip()
     try:

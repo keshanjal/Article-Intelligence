@@ -1,84 +1,104 @@
 import os
-import json
-from groq import Groq
 from dotenv import load_dotenv
+from groq import AsyncGroq
+from schemas import SummaryOutput
 
-# Load environment variables from .env
 load_dotenv()
+
+client = AsyncGroq(api_key=os.getenv("GROQ_API_KEY"))
+
+# Strict Mode supported models: openai/gpt-oss-20b, openai/gpt-oss-120b, qwen/qwen3.8-27b
+SUMMARY_MODEL = os.getenv("GROQ_SUMMARY_MODEL", "openai/gpt-oss-20b")
+CHAT_MODEL = os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-20b")
+
+
+def _enforce_strict_json_schema(schema: dict) -> dict:
+    """Recursively ensure every object node meets Groq Strict Mode constraints."""
+    if isinstance(schema, dict):
+        if schema.get("type") == "object" and "properties" in schema:
+            schema["additionalProperties"] = False
+            schema["required"] = list(schema["properties"].keys())
+        for value in schema.values():
+            _enforce_strict_json_schema(value)
+    elif isinstance(schema, list):
+        for item in schema:
+            _enforce_strict_json_schema(item)
+    return schema
+
+
+SUMMARY_JSON_SCHEMA = _enforce_strict_json_schema(SummaryOutput.model_json_schema())
+
 
 class SummarizerService:
     @staticmethod
-    async def process_summary(text: str, target_language: str, length_format: str, reading_level: str = "General Public") -> str:
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
-            return json.dumps({"error": "GROQ_API_KEY not found in backend/.env file."})
+    async def process_summary(
+        text: str,
+        target_language: str = "English",
+        length_format: str = "Short",
+        reading_level: str = "General Public",
+    ) -> str:
+        length_rules = {
+            "Short": "Keep the summary concise (1-2 short paragraphs or 4-5 tight bullet points).",
+            "Detailed": "Provide a thorough, multi-section Markdown breakdown covering all main arguments and evidence.",
+            "Key points": "Format the summary exclusively as crisp, high-signal Markdown bullet points.",
+        }
+        level_rules = {
+            "Elementary": "Use simple everyday language and short sentences easy for a young student to grasp.",
+            "General Public": "Use clear, accessible journalistic prose without unnecessary jargon.",
+            "Academic": "Use precise analytical terminology suitable for researchers and domain specialists.",
+        }
 
-        print(f"⏳ Analyzing Article... (Target: {target_language}, Level: {reading_level})")
-        client = Groq(api_key=api_key)
-
-        # The prompt now enforces JSON structure and injects the reading level
-        prompt = (
-            f"You are an expert multilingual AI analyst.\n\n"
-            f"Task: Analyze and summarize the provided article text.\n"
-            f"1. Length: '{length_format}' (If 'Short', 2-3 sentences. If 'Key points', 4-6 bullet points. If 'Detailed', provide a comprehensive, multi-paragraph summary covering all main arguments, crucial context, and supporting details).\n"
-            f"2. Complexity: '{reading_level}' (Adapt the intellectual depth, vocabulary, and explanation style to match this exact reading level).\n"
-            f"3. Target Language: {target_language} (Translate ALL outputs strictly into this language).\n\n"
-            f"You must respond ONLY with a valid JSON object in the exact following format:\n"
-            f"{{\n"
-            f"  \"summary\": \"The generated summary text here (use markdown formatting like bolding or bullet points if it helps readability)\",\n"
-            f"  \"sentiment\": \"Positive, Negative, or Neutral\",\n"
-            f"  \"tone\": \"e.g., Objective, Sensationalized, Informative, Persuasive\",\n"
-            f"  \"key_terms\": [\n"
-            f"    {{\"term\": \"Term 1\", \"definition\": \"Definition in {target_language}\"}},\n"
-            f"    {{\"term\": \"Term 2\", \"definition\": \"Definition in {target_language}\"}}\n"
-            f"  ]\n"
-            f"}}\n\n"
-            f"ARTICLE TEXT:\n{text[:25000]}"
+        system_prompt = (
+            "You are Article Intelligence, an accurate multilingual analytical engine. "
+            "Base every statement strictly on the provided source text—never invent facts, numbers, or claims. "
+            f"Write ALL output fields (summary, sentiment, tone, and key_terms) in {target_language}. "
+            f"{length_rules.get(length_format, length_rules['Short'])} "
+            f"{level_rules.get(reading_level, level_rules['General Public'])}"
         )
 
-        try:
-            print("🚀 Sending analytical prompt to Groq (openai/gpt-oss-20b)...")
-            chat_completion = client.chat.completions.create(
-                messages=[
-                    {
-                        "role": "user",
-                        "content": prompt,
-                    }
-                ],
-                model="openai/gpt-oss-20b",
-                response_format={"type": "json_object"} # Forces structured JSON output
-            )
-            print("✅ Success! Dashboard JSON generated.")
-            
-            # Return the raw JSON string generated by the AI
-            return chat_completion.choices[0].message.content
-        except Exception as e:
-            print(f"❌ Groq API Error: {str(e)}")
-            return json.dumps({"error": f"Model error: {str(e)}"})
+        response = await client.chat.completions.create(
+            model=SUMMARY_MODEL,
+            temperature=0.2,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Analyze and summarize the following text:\n\n{text}"},
+            ],
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "article_intelligence_summary",
+                    "strict": True,
+                    "schema": SUMMARY_JSON_SCHEMA,
+                },
+            },
+        )
+
+        raw_content = response.choices[0].message.content
+        validated = SummaryOutput.model_validate_json(raw_content)
+        return validated.model_dump_json()
 
     @staticmethod
-    async def chat_with_article(article_text: str, question: str, target_language: str) -> str:
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
-            return "Error: GROQ_API_KEY not found in backend/.env file."
-
-        client = Groq(api_key=api_key)
-        
-        prompt = (
-            f"You are a highly analytical AI assistant.\n\n"
-            f"ARTICLE TEXT:\n{article_text[:25000]}\n\n"
-            f"USER QUESTION: {question}\n\n"
-            f"Answer the user's question directly and concisely based ONLY on the article text above. "
-            f"Respond entirely in {target_language}."
+    async def chat_with_article(
+        article_text: str,
+        question: str,
+        target_language: str = "English",
+    ) -> str:
+        system_prompt = (
+            "You are a grounded document Q&A assistant. "
+            "Answer the user's question using ONLY facts explicitly present in the provided article. "
+            "If the article does not contain the answer, clearly state that the information is not stated in the source text. "
+            f"Respond in {target_language} using clean Markdown."
         )
 
-        try:
-            print("💬 Sending chat prompt to Groq...")
-            chat_completion = client.chat.completions.create(
-                messages=[{"role": "user", "content": prompt}],
-                model="openai/gpt-oss-20b"
-            )
-            return chat_completion.choices[0].message.content
-        except Exception as e:
-            print(f"❌ Groq API Error: {str(e)}")
-            return f"Error generating answer: {str(e)}"
+        response = await client.chat.completions.create(
+            model=CHAT_MODEL,
+            temperature=0.2,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": f"Article:\n{article_text}\n\nQuestion: {question}",
+                },
+            ],
+        )
+        return response.choices[0].message.content.strip()

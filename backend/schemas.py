@@ -1,5 +1,5 @@
-from pydantic import BaseModel, HttpUrl
-from typing import Optional, Literal
+from pydantic import BaseModel, HttpUrl,ConfigDict, Field
+from typing import Optional, Literal, List
 
 class TextSummarizeRequest(BaseModel):
     content: str
@@ -26,3 +26,17 @@ class ChatRequest(BaseModel):
     question: str
     language: str = "English"
     history_id: Optional[int] = None
+
+
+class KeyTerm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    term: str = Field(..., description="Important term or concept from the article.")
+    definition: str = Field(..., description="Clear definition written in the target language.")
+
+
+class SummaryOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    summary: str = Field(..., description="Well-structured Markdown summary in the target language.")
+    sentiment: str = Field(..., description="Overall sentiment, e.g. Positive, Neutral, Negative, Mixed.")
+    tone: str = Field(..., description="Author's writing tone, e.g. Analytical, Persuasive, Informative.")
+    key_terms: List[KeyTerm] = Field(..., description="3 to 6 key vocabulary terms with definitions.")
