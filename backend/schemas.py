@@ -25,3 +25,4 @@ class ChatRequest(BaseModel):
     article_text: str
     question: str
     language: str = "English"
+    history_id: Optional[int] = None

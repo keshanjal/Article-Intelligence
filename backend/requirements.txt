@@ -8,3 +8,9 @@ trafilatura
 curl-cffi
 edge-tts
 gTTS
+python-dotenv
+sqlalchemy
+psycopg[binary]
+passlib[bcrypt]
+python-jose[cryptography]
+email-validator
