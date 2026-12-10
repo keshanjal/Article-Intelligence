@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { X, Mail, Lock, Loader2, LogIn, UserPlus } from 'lucide-react';
 
 export default function AuthModal({ isOpen, onClose, apiBase, onAuthSuccess }) {
@@ -7,6 +7,21 @@ export default function AuthModal({ isOpen, onClose, apiBase, onAuthSuccess }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape' && !submitting) {
+        e.preventDefault();
+        onClose?.();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, submitting, onClose]);
 
   if (!isOpen) return null;
 
@@ -42,15 +57,18 @@ export default function AuthModal({ isOpen, onClose, apiBase, onAuthSuccess }) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
-      onClick={onClose}
+      onClick={() => !submitting && onClose?.()}
     >
       <div
         className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-6 relative"
         onClick={(e) => e.stopPropagation()}
       >
         <button
-          onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+          type="button"
+          onClick={() => !submitting && onClose?.()}
+          disabled={submitting}
+          className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+          title="Close (Esc)"
           aria-label="Close modal"
         >
           <X className="w-5 h-5" />

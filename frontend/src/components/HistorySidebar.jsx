@@ -1,4 +1,7 @@
-import { X, Trash2, FileText, Link as LinkIcon, Upload, Clock, Loader2, History, MessageSquare } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { X, Trash2, FileText, Link as LinkIcon, Upload, Clock, Loader2, History, MessageSquare, Video, Mic, Check } from 'lucide-react';;
+import LENS_LABEL_MAP from './LensDashboard';
+
 
 export default function HistorySidebar({
   isOpen,
@@ -8,15 +11,35 @@ export default function HistorySidebar({
   activeHistoryId,
   onSelect,
   onDelete,
+  onCompareSelected,
 }) {
+  const [selectedIds, setSelectedIds] = useState([]);
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose?.();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const getSourceIcon = (type) => {
+    if (type === 'youtube') return <Video className="w-4 h-4 text-red-500 shrink-0" />;
+    if (type === 'podcast') return <Mic className="w-4 h-4 text-purple-600 shrink-0" />;
     if (type === 'url') return <LinkIcon className="w-4 h-4 text-blue-500 shrink-0" />;
     if (type === 'file') return <Upload className="w-4 h-4 text-purple-500 shrink-0" />;
     return <FileText className="w-4 h-4 text-emerald-500 shrink-0" />;
   };
 
+  // Format ISO date string to a more readable format (e.g., "Jan 1, 2024, 12:34 PM")
   const formatDate = (isoString) => {
     try {
       return new Date(isoString).toLocaleDateString(undefined, {
@@ -29,6 +52,17 @@ export default function HistorySidebar({
       return '';
     }
   };
+
+  // Handle selection of history items for comparison (toggle helper)
+  const toggleSelectId = (e, historyId) => {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      if (prev.includes(historyId)) return prev.filter((id) => id !== historyId);
+      if (prev.length >= 5) return prev; // Cap at 5 documents
+      return [...prev, historyId];
+    });
+  };
+
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs" onClick={onClose}>
@@ -45,8 +79,11 @@ export default function HistorySidebar({
             </span>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+            title="Close (Esc)"
+            aria-label="Close history sidebar"
           >
             <X className="w-5 h-5" />
           </button>
@@ -82,12 +119,25 @@ export default function HistorySidebar({
                 >
                   <div className="flex items-start justify-between gap-2 mb-2">
                     <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => toggleSelectId(e, item.history_id)}
+                        aria-label={`Select ${item.source_label || 'summary'} for comparison`}
+                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                          selectedIds.includes(item.history_id)
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : 'border-slate-300 bg-white hover:border-blue-500'
+                        }`}
+                      >
+                        {selectedIds.includes(item.history_id) && <Check className="w-3 h-3" />}
+                      </button>
                       {getSourceIcon(item.source_type)}
                       <p className="text-sm font-semibold text-slate-800 truncate">
                         {item.source_label || 'Untitled Summary'}
                       </p>
                     </div>
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         onDelete(item.history_id);
@@ -117,7 +167,11 @@ export default function HistorySidebar({
                       {item.length}
                     </span>
                     <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
-                      {item.reading_level}
+                      {item.reading_level} • {item.lens && (
+  <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">
+    {LENS_LABEL_MAP[item.lens] || item.lens}
+  </span>
+)}
                     </span>
                   </div>
 
@@ -137,6 +191,36 @@ export default function HistorySidebar({
               );
             })
           )}
+        </div>
+         {selectedIds.length >= 2 && (
+          <div className="px-4 py-3 border-t border-slate-200 bg-blue-50 flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-blue-900">
+              {selectedIds.length} selected (max 5)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCompareSelected?.(selectedIds);
+                  onClose?.();
+                }}
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+              >
+                Compare & Synthesize
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="px-6 py-2.5 border-t border-slate-100 bg-slate-50 flex items-center justify-between text-[11px] text-slate-400">
+          <span>Click any item to restore analysis</span>
+          <span>Press Esc to close</span>
         </div>
       </aside>
     </div>

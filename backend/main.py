@@ -1,3 +1,29 @@
+import inspect
+import os
+from schemas import (
+   ChatRequest,
+    CompareChatRequest,
+    CompareRequest,
+    CreateIntegrationRequest,
+    CreateShareLinkRequest, 
+    PodcastSummarizeRequest,
+    PushWebhookRequest,
+    TextSummarizeRequest,
+    UrlSummarizeRequest,
+    YouTubeSummarizeRequest,
+)
+from services.extractor import ContentExtractor
+from services.lenses import normalize_lens
+from services.media_extractor import ( 
+    AUDIO_EXTENSIONS,
+    extract_youtube_video_id,
+    fetch_youtube_transcript_segments,
+    group_timed_segments_into_paragraphs,
+    resolve_podcast_audio_url,
+    transcribe_audio_with_groq,
+)
+from services.summarizer import SummarizerService, client as groq_client
+import re
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -5,12 +31,12 @@ import json
 from typing import Optional
 
 import edge_tts
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Request, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, HTMLResponse
 from gtts import gTTS
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from auth import get_current_user, get_optional_user, router as auth_router
 from database import Base, engine, get_db
@@ -19,7 +45,11 @@ from schemas import ChatRequest, TextSummarizeRequest, UrlSummarizeRequest
 from services.extractor import ContentExtractor
 from services.summarizer import SummarizerService
 
-from sqlalchemy.orm import Session, joinedload, selectinload
+import html
+import secrets
+from models import Base, SummaryCache, User, UserHistory, UserIntegration
+from services.synthesis import SynthesisService
+from services.webhooks import send_webhook
 
 app = FastAPI(title="Multilingual AI Article Summarizer Backend", version="2.0.0")
 
@@ -37,8 +67,16 @@ app.include_router(auth_router)
 
 
 # --- Helpers ---
-def build_cache_key(source_type: str, source_value: str, lang: str, length: str, level: str) -> str:
-    raw = f"{source_type}|{source_value.strip()}|{lang}|{length}|{level}"
+def build_cache_key(
+    source_type: str,
+    source_value: str,
+    lang: str,
+    length: str,
+    level: str,
+    lens: str = "quick_brief",
+) -> str:
+    clean_lens = normalize_lens(lens)
+    raw = f"{source_type}|{source_value.strip()}|{lang}|{length}|{level}|{clean_lens}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -73,9 +111,13 @@ async def get_or_create_summary(
     target_language: str,
     length_format: str,
     reading_level: str,
+    lens: str = "quick_brief",
+    source_meta: Optional[dict] = None,
+    
 ):
+    clean_lens = normalize_lens(lens)
     cache_key = build_cache_key(
-        source_type, cache_identifier, target_language, length_format, reading_level
+        source_type, cache_identifier, target_language, length_format, reading_level, clean_lens,
     )
 
     # 1. Check PostgreSQL cache first (instant response, zero Groq cost)
@@ -86,6 +128,8 @@ async def get_or_create_summary(
             "summary": json.dumps(cached.summary_json),
             "full_text": cached.full_text,
             "cached": True,
+            "lens": cached.lens or "quick_brief",
+            "source_meta": cached.source_meta,
             "history_id": history_row.id if history_row else None,
             "chat_history": (
                 [{"role": m.role, "content": m.content} for m in history_row.messages]
@@ -95,23 +139,38 @@ async def get_or_create_summary(
         }
 
     # 2. Cache miss -> extract & summarize
-    extracted_text = extract_text_fn()
+    raw_extracted = extract_text_fn()
+    if inspect.isawaitable(raw_extracted):
+        raw_extracted = await raw_extracted
+
+    resolved_meta = source_meta
+    if isinstance(raw_extracted, tuple):
+        extracted_text, extra_meta = raw_extracted
+        resolved_meta = {**(source_meta or {}), **(extra_meta or {})}
+    else:
+        extracted_text = raw_extracted
+
     if not extracted_text or not extracted_text.strip():
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
 
-    raw_summary = await SummarizerService.process_summary(
-        text=extracted_text,
-        target_language=target_language,
-        length_format=length_format,
-        reading_level=reading_level,
-    )
-    parsed_json = json.loads(raw_summary)
-
-    clean_json_str = raw_summary.replace("```json", "").replace("```", "").strip()
     try:
-        parsed_json = json.loads(clean_json_str)
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=502, detail="AI returned invalid JSON format. Please retry.")
+        raw_summary = await SummarizerService.process_summary(
+            text=extracted_text,
+            target_language=target_language,
+            length_format=length_format,
+            reading_level=reading_level,
+            lens=clean_lens,
+        )
+        parsed_json = json.loads(raw_summary)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[Summarize] Upstream AI error: {e}")
+        raise HTTPException(
+            status_code=502,
+            detail="AI analysis failed to validate structured output. Please retry.",
+        )
+  
 
     # 3. Persist to SummaryCache & UserHistory
     cache_entry = SummaryCache(
@@ -123,6 +182,8 @@ async def get_or_create_summary(
         reading_level=reading_level,
         full_text=extracted_text,
         summary_json=parsed_json,
+        lens=clean_lens,
+        source_meta=resolved_meta,
     )
     db.add(cache_entry)
     db.commit()
@@ -133,6 +194,8 @@ async def get_or_create_summary(
         "summary": json.dumps(parsed_json),
         "full_text": extracted_text,
         "cached": False,
+        "lens": clean_lens,
+        "source_meta": resolved_meta,
         "history_id": history_row.id if history_row else None,
         "chat_history": [],
     }
@@ -175,8 +238,8 @@ async def summarize_text(
         target_language=req.target_language,
         length_format=req.length_format,
         reading_level=req.reading_level,
+        lens=req.lens, 
     )
-
 
 @app.post("/api/summarize/url")
 async def summarize_url(
@@ -202,6 +265,7 @@ async def summarize_url(
         target_language=req.target_language,
         length_format=req.length_format,
         reading_level=req.reading_level,
+        lens=req.lens,
     )
 
 
@@ -211,30 +275,136 @@ async def summarize_file(
     target_language: str = Form("English"),
     length_format: str = Form("Short"),
     reading_level: str = Form("General Public"),
+    lens: str = Form("quick_brief"),
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
     content = await file.read()
     file_hash = hashlib.sha256(content).hexdigest()
+    filename = file.filename or "Uploaded File"
+    is_audio = filename.lower().endswith(AUDIO_EXTENSIONS)
 
-    def extract_file():
+    async def extract_file():  #  (async to support Groq Whisper for audio uploads)
         try:
-            return ContentExtractor.extract_from_file(file.filename, content)
+            if is_audio:
+                segments = await transcribe_audio_with_groq(
+                    groq_client=groq_client,
+                    file_tuple=(filename, content),
+                )
+                full_text, timestamps, chapters = group_timed_segments_into_paragraphs(segments)
+                meta = {
+                    "media_type": "podcast",
+                    "episode_title": filename,
+                    "timestamps": timestamps,
+                    "chapters": chapters,
+                }
+                return full_text, meta
+            return ContentExtractor.extract_from_file(filename, content)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"File parsing error: {str(e)}")
 
     return await get_or_create_summary(
         db=db,
         current_user=current_user,
-        source_type="file",
+        source_type="podcast" if is_audio else "file",
         cache_identifier=file_hash,
-        source_label=file.filename or "Uploaded File",
+        source_label=filename,
         extract_text_fn=extract_file,
         target_language=target_language,
         length_format=length_format,
         reading_level=reading_level,
+        lens=lens,
     )
 
+
+@app.post("/api/summarize/youtube") 
+async def summarize_youtube(
+    req: YouTubeSummarizeRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    clean_url = str(req.url).strip()
+    video_id = extract_youtube_video_id(clean_url)
+    if not video_id:
+        raise HTTPException(status_code=400, detail="Invalid YouTube URL.")
+
+    def extract_yt():
+        try:
+            if req.transcript_segments:
+                segments = [seg.model_dump() for seg in req.transcript_segments]
+                extractor_mode = "chrome_extension"
+            else:
+                segments = fetch_youtube_transcript_segments(video_id)
+                extractor_mode = "server_api"
+
+            full_text, timestamps, chapters = group_timed_segments_into_paragraphs(segments)
+            meta = {
+                "media_type": "youtube",
+                "video_id": video_id,
+                "source_url": f"https://www.youtube.com/watch?v={video_id}",
+                "extractor": extractor_mode,
+                "timestamps": timestamps,
+                "chapters": chapters,
+            }
+            return full_text, meta
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    label = req.video_title or f"YouTube: https://youtu.be/{video_id}"
+    return await get_or_create_summary(
+        db=db,
+        current_user=current_user,
+        source_type="youtube",
+        cache_identifier=video_id,
+        source_label=label,
+        extract_text_fn=extract_yt,
+        target_language=req.target_language,
+        length_format=req.length_format,
+        reading_level=req.reading_level,
+        lens=req.lens,
+    )
+
+
+@app.post("/api/summarize/podcast") 
+async def summarize_podcast(
+    req: PodcastSummarizeRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    clean_url = str(req.url).strip()
+
+    async def extract_podcast():
+        try:
+            audio_url, ep_title = await resolve_podcast_audio_url(clean_url)
+            segments = await transcribe_audio_with_groq(
+                groq_client=groq_client,
+                audio_url=audio_url,
+            )
+            full_text, timestamps, chapters = group_timed_segments_into_paragraphs(segments)
+            meta = {
+                "media_type": "podcast",
+                "audio_url": audio_url,
+                "source_url": clean_url,
+                "episode_title": ep_title,
+                "timestamps": timestamps,
+                "chapters": chapters,
+            }
+            return full_text, meta
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Podcast transcription failed: {str(e)}")
+
+    return await get_or_create_summary(
+        db=db,
+        current_user=current_user,
+        source_type="podcast",
+        cache_identifier=clean_url,
+        source_label=clean_url,
+        extract_text_fn=extract_podcast,
+        target_language=req.target_language,
+        length_format=req.length_format,
+        reading_level=req.reading_level,
+        lens=req.lens,
+    )
 
 # --- Chat ---
 @app.post("/api/chat")
@@ -309,7 +479,8 @@ GTTS_LANG_MAP = {
 
 @app.post("/api/tts")
 async def text_to_speech(request: TTSRequest):
-    clean_text = request.text.replace("#", "").replace("*", "").replace("`", "").strip()
+    no_citations = re.sub(r"\[P\d+(?:\s*,\s*P?\d+)*\]", "", request.text)
+    clean_text = no_citations.replace("#", "").replace("*", "").replace("`", "").strip()
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty")
 
@@ -340,6 +511,268 @@ async def text_to_speech(request: TTSRequest):
         raise HTTPException(status_code=500, detail=f"TTS failed: {str(e)}")
 
 
+# --- Phase 5: Multi-History Compare & Cross-Document Synthesis ---
+def _load_user_history_docs(db: Session, user_id: int, history_ids: List[int]) -> List[dict]:
+    rows = (
+        db.query(UserHistory)
+        .options(joinedload(UserHistory.summary))
+        .filter(UserHistory.user_id == user_id, UserHistory.id.in_(history_ids))
+        .all()
+    )
+    row_map = {r.id: r for r in rows}
+    ordered = [row_map[hid] for hid in history_ids if hid in row_map]
+    if len(ordered) < 2:
+        raise HTTPException(status_code=400, detail="Select 2 to 5 valid saved items from your history.")
+    return [
+        {
+            "history_id": r.id,
+            "source_type": r.summary.source_type,
+            "source_label": r.summary.source_label,
+            "summary_data": r.summary.summary_json,
+            "full_text": r.summary.full_text,
+        }
+        for r in ordered
+    ]
+
+
+@app.post("/api/workspace/compare")
+async def compare_history_items(
+    req: CompareRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    docs = _load_user_history_docs(db, current_user.id, req.history_ids)
+    try:
+        return await SynthesisService.compare_documents(docs, target_language=req.target_language)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Synthesis failed: {str(e)}")
+
+
+@app.post("/api/workspace/compare/chat")
+async def compare_history_chat(
+    req: CompareChatRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not req.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    docs = _load_user_history_docs(db, current_user.id, req.history_ids)
+    try:
+        answer = await SynthesisService.chat_across_documents(docs, req.question.strip(), target_language=req.language)
+        return {"answer": answer}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Cross-document Q&A failed: {str(e)}")
+
+
+# --- Phase 5: Public Share Links & OG Rich Preview Crawler Endpoint ---
+@app.post("/api/share/create")
+def create_share_link(
+    req: CreateShareLinkRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    cache_row: Optional[SummaryCache] = None
+    if req.history_id and current_user:
+        hist = (
+            db.query(UserHistory)
+            .options(joinedload(UserHistory.summary))
+            .filter(UserHistory.id == req.history_id, UserHistory.user_id == current_user.id)
+            .first()
+        )
+        if hist:
+            cache_row = hist.summary
+
+    if cache_row is None:
+        if not req.summary_data:
+            raise HTTPException(status_code=400, detail="No summary data available to share.")
+        slug = secrets.token_urlsafe(8)
+        cache_row = SummaryCache(
+            cache_key=hashlib.sha256(f"share|{slug}".encode("utf-8")).hexdigest(),
+            share_slug=slug,
+            source_type=req.source_type,
+            source_label=req.source_label[:500],
+            target_language=req.target_language,
+            length_format=req.length_format,
+            reading_level=req.reading_level,
+            lens=normalize_lens(req.lens),
+            source_meta=req.source_meta,
+            full_text="",
+            summary_json=req.summary_data,
+        )
+        db.add(cache_row)
+        db.commit()
+        db.refresh(cache_row)
+    elif not cache_row.share_slug:
+        cache_row.share_slug = secrets.token_urlsafe(8)
+        db.commit()
+        db.refresh(cache_row)
+
+    return {"slug": cache_row.share_slug}
+
+
+@app.get("/api/share/{slug}")
+def get_shared_summary(slug: str, db: Session = Depends(get_db)):
+    row = db.query(SummaryCache).filter(SummaryCache.share_slug == slug).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Shared analysis not found.")
+    return {
+        "slug": row.share_slug,
+        "source_type": row.source_type,
+        "source_label": row.source_label,
+        "language": row.target_language,
+        "length": row.length_format,
+        "reading_level": row.reading_level,
+        "lens": row.lens or "quick_brief",
+        "source_meta": row.source_meta,
+        "full_text": row.full_text,
+        "summary_data": row.summary_json,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+@app.get("/s/{slug}", response_class=HTMLResponse)
+def render_og_share_preview(slug: str, request: Request, db: Session = Depends(get_db)):
+    """Serves Open Graph meta tags for Slack/WhatsApp/LinkedIn unfurls and redirects browsers to /?s=<slug>."""
+    row = db.query(SummaryCache).filter(SummaryCache.share_slug == slug).first()
+
+    host = (request.url.hostname or "").lower()
+    if host in ("127.0.0.1", "localhost"):
+        frontend_url = os.getenv("DEV_FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    else:
+        frontend_url = os.getenv("FRONTEND_URL", "https://article-intelligence-seven.vercel.app").rstrip("/")
+
+
+    safe_slug = html.escape(slug)
+    app_target = f"{frontend_url}/?s={html.escape(slug)}"
+
+    if not row:
+        return HTMLResponse(
+            content=f'<html><head><meta http-equiv="refresh" content="0;url={frontend_url}" /></head></html>',
+            status_code=404,
+        )
+
+    sdata = row.summary_json or {}
+    title = html.escape(f"{row.source_label[:90]} — Article Intelligence")
+    raw_desc = (sdata.get("summary") or "").replace("#", "").replace("*", "").strip()
+    desc = html.escape((raw_desc[:200] + "...") if len(raw_desc) > 200 else raw_desc)
+
+    return HTMLResponse(
+        content=f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>{title}</title>
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Article Intelligence" />
+  <meta property="og:title" content="{title}" />
+  <meta property="og:description" content="{desc}" />
+  <meta property="og:url" content="{app_target}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{title}" />
+  <meta name="twitter:description" content="{desc}" />
+  <meta http-equiv="refresh" content="0;url={app_target}" />
+</head>
+<body>
+  <p>Redirecting to <a href="{app_target}">{title}</a>...</p>
+  <script>window.location.replace({json.dumps(app_target)});</script>
+</body>
+</html>"""
+    )
+
+
+# --- Phase 5: Saved Webhooks & One-Click Slack / Discord / Teams Push ---
+@app.get("/api/integrations")
+def list_integrations(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    rows = (
+        db.query(UserIntegration)
+        .filter(UserIntegration.user_id == current_user.id)
+        .order_by(UserIntegration.created_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "provider": r.provider,
+            "label": r.label,
+            "webhook_url_masked": f"...{r.webhook_url[-14:]}" if len(r.webhook_url) > 16 else "Configured",
+        }
+        for r in rows
+    ]
+
+
+@app.post("/api/integrations")
+def create_integration(
+    req: CreateIntegrationRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    row = UserIntegration(
+        user_id=current_user.id,
+        provider=req.provider,
+        label=req.label.strip()[:100],
+        webhook_url=str(req.webhook_url).strip(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "provider": row.provider, "label": row.label}
+
+
+@app.delete("/api/integrations/{integration_id}")
+def delete_integration(
+    integration_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    row = (
+        db.query(UserIntegration)
+        .filter(UserIntegration.id == integration_id, UserIntegration.user_id == current_user.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Integration not found.")
+    db.delete(row)
+    db.commit()
+    return {"status": "deleted"}
+
+
+@app.post("/api/share/webhook")
+async def push_to_webhook(
+    req: PushWebhookRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    target_provider = req.provider
+    target_url = str(req.webhook_url).strip() if req.webhook_url else ""
+
+    if req.integration_id:
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Sign in to use saved integrations.")
+        saved = (
+            db.query(UserIntegration)
+            .filter(UserIntegration.id == req.integration_id, UserIntegration.user_id == current_user.id)
+            .first()
+        )
+        if not saved:
+            raise HTTPException(status_code=404, detail="Saved integration not found.")
+        target_provider = saved.provider
+        target_url = saved.webhook_url
+
+    if not target_provider or not target_url:
+        raise HTTPException(status_code=400, detail="Provide either an integration_id or provider + webhook_url.")
+
+    try:
+        await send_webhook(
+            provider=target_provider,
+            webhook_url=target_url,
+            title=req.title,
+            summary_data=req.summary_data,
+            share_url=req.share_url,
+        )
+        return {"status": "sent", "provider": target_provider}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Webhook delivery failed: {str(e)}")
+
 # --- History ---
 @app.get("/api/history")
 def get_history(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -362,6 +795,8 @@ def get_history(db: Session = Depends(get_db), current_user: User = Depends(get_
             "language": row.summary.target_language,
             "length": row.summary.length_format,
             "reading_level": row.summary.reading_level,
+            "lens": row.summary.lens or "quick_brief",
+            "source_meta": row.summary.source_meta,
             "summary_data": row.summary.summary_json,
             "full_text": row.summary.full_text,
             "chat_history": [{"role": m.role, "content": m.content} for m in row.messages],

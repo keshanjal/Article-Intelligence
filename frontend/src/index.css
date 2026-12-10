@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* Force a strict width and minimum height for the Chrome Extension popup */
 body {
@@ -7,4 +8,240 @@ body {
   min-height: 600px;
   overflow-x: hidden; */
   background-color: #f8fafc;
+}
+
+
+/* ==========================================
+   Dark Mode Theme Tokens & Component Surfaces
+   ========================================== */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #020617; /* slate-950 */
+  color: #f1f5f9;            /* slate-100 */
+}
+
+/* Primary card & drawer surfaces */
+html.dark .bg-white,
+html.dark .bg-white\/80,
+html.dark .bg-white\/95 {
+  background-color: #0f172a; /* slate-900 */
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/60,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/80 {
+  background-color: #1e293b; /* slate-800 */
+}
+
+html.dark .bg-slate-100 {
+  background-color: #1e293b; /* slate-800 */
+}
+
+/* Borders */
+html.dark .border-slate-100,
+html.dark .border-slate-200 {
+  border-color: #334155; /* slate-700 */
+}
+
+html.dark .border-slate-300 {
+  border-color: #475569; /* slate-600 */
+}
+
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #1e293b;
+}
+
+/* Text hierarchy */
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f1f5f9; /* slate-100 */
+}
+
+html.dark .text-slate-700 {
+  color: #e2e8f0; /* slate-200 */
+}
+
+html.dark .text-slate-600 {
+  color: #cbd5e1; /* slate-300 */
+}
+
+html.dark .text-slate-500 {
+  color: #94a3b8; /* slate-400 */
+}
+
+html.dark .text-slate-400 {
+  color: #64748b; /* slate-500 */
+}
+
+/* Subtle tinted lens & status panels in dark mode */
+html.dark .bg-blue-50,
+html.dark .bg-blue-50\/40,
+html.dark .bg-blue-50\/50,
+html.dark .bg-blue-50\/70 {
+  background-color: rgba(30, 58, 138, 0.35);
+}
+
+html.dark .bg-indigo-50,
+html.dark .bg-indigo-50\/40 {
+  background-color: rgba(49, 46, 129, 0.35);
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/40,
+html.dark .bg-emerald-50\/60 {
+  background-color: rgba(6, 78, 59, 0.35);
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/60 {
+  background-color: rgba(120, 53, 15, 0.35);
+}
+
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/40,
+html.dark .bg-rose-50\/60 {
+  background-color: rgba(136, 19, 55, 0.35);
+}
+
+html.dark .bg-purple-50,
+html.dark .bg-purple-50\/40 {
+  background-color: rgba(88, 28, 135, 0.35);
+}
+
+html.dark .bg-teal-50\/40 {
+  background-color: rgba(19, 78, 74, 0.35);
+}
+
+html.dark .bg-red-50 {
+  background-color: rgba(127, 29, 29, 0.35);
+}
+
+/* Keep tinted borders soft in dark mode */
+html.dark .border-blue-100,
+html.dark .border-blue-200 {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+html.dark .border-indigo-100,
+html.dark .border-indigo-200 {
+  border-color: rgba(99, 102, 241, 0.35);
+}
+
+html.dark .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+html.dark .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+html.dark .border-rose-200 {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+html.dark .border-purple-100,
+html.dark .border-purple-200 {
+  border-color: rgba(168, 85, 247, 0.35);
+}
+
+html.dark .border-teal-100,
+html.dark .border-teal-200 {
+  border-color: rgba(20, 184, 166, 0.35);
+}
+
+/* Tinted badge text legibility */
+html.dark .text-blue-900,
+html.dark .text-blue-800,
+html.dark .text-blue-700 {
+  color: #93c5fd;
+}
+
+html.dark .text-indigo-900,
+html.dark .text-indigo-800,
+html.dark .text-indigo-700 {
+  color: #a5b4fc;
+}
+
+html.dark .text-emerald-900,
+html.dark .text-emerald-800,
+html.dark .text-emerald-700 {
+  color: #6ee7b7;
+}
+
+html.dark .text-amber-800,
+html.dark .text-amber-700 {
+  color: #fcd34d;
+}
+
+html.dark .text-rose-900,
+html.dark .text-rose-800,
+html.dark .text-rose-700 {
+  color: #fda4af;
+}
+
+html.dark .text-purple-900,
+html.dark .text-purple-800,
+html.dark .text-purple-700 {
+  color: #d8b4fe;
+}
+
+html.dark .text-teal-900,
+html.dark .text-teal-700 {
+  color: #5eead4;
+}
+
+/* Preserve amber quote highlight readability in SourceDrawer */
+html.dark mark.bg-amber-200 {
+  background-color: #f59e0b;
+  color: #0f172a;
+}
+
+/* Form controls */
+html.dark input,
+html.dark textarea,
+html.dark select {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+
+/* Hover states */
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-100:hover,
+html.dark .hover\:bg-slate-200:hover {
+  background-color: #334155;
+}
+
+/* ReactMarkdown prose readability in dark mode */
+html.dark .prose {
+  color: #e2e8f0;
+}
+
+html.dark .prose h1,
+html.dark .prose h2,
+html.dark .prose h3,
+html.dark .prose h4,
+html.dark .prose strong {
+  color: #f8fafc;
+}
+
+html.dark .prose code {
+  color: #93c5fd;
+  background-color: #1e293b;
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+}
+
+html.dark .prose blockquote {
+  color: #cbd5e1;
+  border-left-color: #475569;
 }

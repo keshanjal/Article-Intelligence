@@ -20,15 +20,27 @@ class SummaryCache(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     cache_key = Column(String(64), unique=True, index=True, nullable=False)  # SHA-256 hash
+    share_slug = Column(String(32), unique=True, index=True, nullable=True)
     source_type = Column(String(20), nullable=False)  # 'url', 'text', 'file'
     source_label = Column(String(500), nullable=False)  # URL, filename, or text snippet
     target_language = Column(String(50), nullable=False)
     length_format = Column(String(50), nullable=False)
     reading_level = Column(String(50), nullable=False)
+    lens = Column(String(50), nullable=False, default="quick_brief", server_default="quick_brief")
+    source_meta = Column(JSON, nullable=True)  # Stores {media_type, video_id, audio_url, timestamps, chunked}
     full_text = Column(Text, nullable=False)
     summary_json = Column(JSON, nullable=False)  # Stores parsed {summary, sentiment, tone, key_terms}
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
+class UserIntegration(Base):
+    __tablename__ = "user_integrations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(30), nullable=False)  # 'slack' | 'discord' | 'teams' | 'webhook'
+    label = Column(String(100), nullable=False)
+    webhook_url = Column(String(1000), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 class UserHistory(Base):
     __tablename__ = "user_history"
