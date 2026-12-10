@@ -16,6 +16,8 @@ import LensDashboard, { LENS_OPTIONS, LENS_LABEL_MAP } from './components/LensDa
 import ShareModal from './components/ShareModal';
 import CompareModal from './components/CompareModal';
 
+import { SAMPLE_ANALYSES } from './data/sampleAnalyses';
+
 const API_BASE = import.meta.env.DEV
   ? 'http://127.0.0.1:8000'
   : 'https://article-intelligence-api.onrender.com';
@@ -210,6 +212,39 @@ export default function App() {
     setIsGeneratingAudio(false);
     setIsSpeaking(false);
   }, []);
+
+  const handleLoadSample = useCallback((sample) => {
+    stopSpeech();
+    const targetMode = 'text';
+    setInputMode(targetMode);
+    setLens(sample.lens);
+    setSharedViewMeta(null);
+    setIsCachedResult(false);
+
+    const normalizedSummary = {
+      ...sample.summary,
+      lens: sample.lens,
+      key_terms: sample.summary.key_terms || sample.summary.vocabulary || [],
+      isSample: true,
+    };
+
+    setSummaries((prev) => ({ ...prev, [targetMode]: normalizedSummary }));
+    setFullTexts((prev) => ({ ...prev, [targetMode]: sample.full_text || '' }));
+    setSourceMetas((prev) => ({
+      ...prev,
+      [targetMode]: {
+        source_type: 'sample',
+        source_label: sample.sourceLabel,
+      },
+    }));
+    setActiveHistoryIds((prev) => ({ ...prev, [targetMode]: null }));
+    setChatHistories((prev) => ({ ...prev, [targetMode]: [] }));
+    setChatInputs((prev) => ({ ...prev, [targetMode]: '' }));
+    sessionStorage.removeItem(ACTIVE_HISTORY_STORAGE_KEY);
+
+    showToast(`Loaded "${sample.badge}" sample preview`);
+    setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  }, [stopSpeech, showToast]);
 
   const resetWorkspace = useCallback(() => {
     stopSpeech();
@@ -595,22 +630,37 @@ export default function App() {
   const handleLanguageChange = (e) => {
     const newLang = e.target.value;
     setLanguage(newLang);
-    if (currentSummary && !isLoading) handleSummarize(newLang, summaryLength, readingLevel, lens);
+    if (currentSummary && !currentSummary.isSample && !isLoading) {
+      handleSummarize(newLang, summaryLength, readingLevel, lens);
+    }
   };
 
   const handleLengthChange = (newLen) => {
     setSummaryLength(newLen);
-    if (currentSummary && !isLoading) handleSummarize(language, newLen, readingLevel, lens);
+    if (currentSummary && !currentSummary.isSample && !isLoading) {
+      handleSummarize(language, newLen, readingLevel, lens);
+    }
   };
 
   const handleLevelChange = (newLevel) => {
     setReadingLevel(newLevel);
-    if (currentSummary && !isLoading) handleSummarize(language, summaryLength, newLevel, lens);
+    if (currentSummary && !currentSummary.isSample && !isLoading) {
+      handleSummarize(language, summaryLength, newLevel, lens);
+    }
   };
 
   const handleLensChange = (newLens) => {
     setLens(newLens);
-    if (currentSummary && !isLoading) handleSummarize(language, summaryLength, readingLevel, newLens);
+    if (currentSummary?.isSample) {
+      const matchingSample = SAMPLE_ANALYSES.find((s) => s.lens === newLens);
+      if (matchingSample) {
+        handleLoadSample(matchingSample);
+      }
+      return;
+    }
+    if (currentSummary && !isLoading) {
+      handleSummarize(language, summaryLength, readingLevel, newLens);
+    }
   };
 
   const handleSummarize = async (
@@ -790,6 +840,21 @@ export default function App() {
       ...prev,
       [targetMode]: [...(prev[targetMode] || []), { role: 'user', content: userQuestion }]
     }));
+
+    if (currentSummary?.isSample) {
+      setChatHistories(prev => ({
+        ...prev,
+        [targetMode]: [
+          ...(prev[targetMode] || []),
+          {
+            role: 'ai',
+            content:
+              'This is an offline sample preview—live Q&A is disabled on sample data [P1]. Click **Close Sample** above and run **Analyze & Summarize** on your own text, URL, PDF, YouTube video, or podcast to chat with the backend.',
+          },
+        ],
+      }));
+      return;
+    }
 
     setIsChatting(true);
 
@@ -1169,7 +1234,7 @@ export default function App() {
               <div>
                 <label className="block text-sm font-semibold mb-2 text-slate-700 dark:text-slate-200">Length</label>
                 <div className="flex space-x-2">
-                  {lengths.map(len => <button key={len} onClick={() => handleLengthChange(len)} className={`flex-1 py-3 text-sm rounded-xl border font-medium transition-colors ${summaryLength === len ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300 shadow-sm' : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70'}`}>{len}</button>)}
+                  {lengths.map(len => <button key={len} type="button" onClick={() => handleLengthChange(len)} className={`flex-1 py-3 text-sm rounded-xl border font-medium transition-colors ${summaryLength === len ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300 shadow-sm' : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70'}`}>{len}</button>)}
                 </div>
               </div>
               <div>
@@ -1181,6 +1246,7 @@ export default function App() {
             </div>
 
             <button
+              type="button"
               onClick={() => handleSummarize()}
               disabled={isSubmitDisabled}
               className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold py-3.5 rounded-xl flex items-center justify-center transition-all shadow-sm hover:shadow disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1221,10 +1287,63 @@ export default function App() {
 
         <div ref={resultsRef} className="scroll-mt-8">
           {!currentSummary && !isLoading && !isRestoringSession && (
-            <div className="flex flex-col items-center justify-center py-16 px-4 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl bg-white/80 dark:bg-slate-900/60 mt-8">
-              <div className="bg-blue-50 dark:bg-blue-950/60 p-4 rounded-full mb-4"><Sparkles className="w-8 h-8 text-blue-600 dark:text-blue-400" /></div>
-              <h3 className="text-xl font-bold text-slate-700 dark:text-slate-200 mb-2">Ready to Analyze</h3>
-              <p className="text-slate-500 dark:text-slate-400 max-w-md">Submit text above to instantly generate a tailored summary, vocabulary list, and tone analysis.</p>
+            <div className="mt-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/70 p-6 sm:p-8 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-6 border-b border-slate-100 dark:border-slate-800">
+                <div>
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400 mb-1">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Interactive Studio Preview
+                  </div>
+                  <h3 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-100">
+                    Explore a Live Sample Analysis — Zero Wait
+                  </h3>
+                  <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                    Click any example below to test clickable <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-xs">[P#]</code> citations, Fact/Bias audits, Mind Maps, and Lenses before analyzing your own content.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
+                {SAMPLE_ANALYSES.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    onClick={() => handleLoadSample(sample)}
+                    className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-blue-400 dark:hover:border-blue-500/70 hover:bg-white dark:hover:bg-slate-900 p-4 transition-all flex flex-col justify-between cursor-pointer"
+                  >
+                    <div>
+                      <span className="inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/70 mb-2.5">
+                        {sample.badge}
+                      </span>
+                      <h4 className="font-semibold text-sm text-slate-800 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors leading-snug">
+                        {sample.title}
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+                        {sample.subtitle}
+                      </p>
+                    </div>
+                    <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-xs font-medium text-blue-600 dark:text-blue-400">
+                      <span>Launch interactive preview</span>
+                      <span className="group-hover:translate-x-0.5 transition-transform">→</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  <span><strong className="text-slate-700 dark:text-slate-200">[P#] Citation Grounding</strong> with verbatim quote checks</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
+                  <span><strong className="text-slate-700 dark:text-slate-200">6 Analysis Lenses</strong> + Fact/Bias Radar &amp; Mind Map</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
+                  <span><strong className="text-slate-700 dark:text-slate-200">21 Languages</strong>, PDF/YouTube/Podcasts &amp; Neural TTS</span>
+                </div>
+              </div>
             </div>
           )}
 
@@ -1238,8 +1357,23 @@ export default function App() {
             </div>
           )}
 
+          {currentSummary?.isSample && !isLoading && (
+            <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50/80 dark:bg-blue-950/40 px-4 py-2.5 text-xs text-blue-800 dark:text-blue-200">
+              <span>
+                <strong>Interactive Sample Preview:</strong> Click any <code className="px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-900/70">[P#]</code> badge to inspect the source passage, or submit your own content above.
+              </span>
+              <button
+                type="button"
+                onClick={handleDismiss}
+                className="font-semibold underline hover:no-underline shrink-0 cursor-pointer"
+              >
+                Close Sample
+              </button>
+            </div>
+          )}
+
           {currentSummary && !isLoading && (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-8 mt-8 relative overflow-hidden">
+            <div className={`bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-8 relative overflow-hidden ${currentSummary.isSample ? '' : 'mt-8'}`}>
               {isViewingOlderHistory && (
                 <div className="mb-4 -mt-2 px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-800/80 rounded-xl flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span className="text-blue-800 dark:text-blue-200 font-medium">
@@ -1268,7 +1402,11 @@ export default function App() {
                 <div className="flex flex-col">
                   <div className="flex items-center gap-2">
                     <h2 className="text-2xl font-bold text-slate-800 dark:text-slate-100">{language} Analysis</h2>
-                    {isCachedResult && (
+                    {currentSummary.isSample ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2 py-0.5 rounded-full">
+                        Sample
+                      </span>
+                    ) : isCachedResult && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full">
                         <Zap className="w-3 h-3" /> Cached
                       </span>
@@ -1540,7 +1678,7 @@ export default function App() {
                       type="text"
                       value={currentChatInput}
                       onChange={(e) => setChatInputs(prev => ({ ...prev, [inputMode]: e.target.value }))}
-                      placeholder="Ask a question..."
+                      placeholder={currentSummary?.isSample ? 'Sample preview — run a real analysis to chat...' : 'Ask a question...'}
                       className="flex-1 p-3 border border-slate-300 dark:border-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-slate-950/80 text-slate-800 dark:text-slate-100"
                       disabled={isChatting}
                     />
