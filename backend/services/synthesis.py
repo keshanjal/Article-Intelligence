@@ -1,9 +1,10 @@
+import hashlib
 import json
 import os
 from typing import Any, Dict, List
 
 from dotenv import load_dotenv
-from groq import AsyncGroq, BadRequestError
+from groq import APIError, AsyncGroq
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from services.lenses import enforce_strict_json_schema
@@ -33,11 +34,14 @@ class MultiDocSynthesisOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     executive_synthesis: str = Field(
         ...,
-        description="2-paragraph Markdown synthesis comparing all selected sources with [D1], [D2] citations.",
+        description=(
+            "2-paragraph Markdown synthesis comparing all selected sources with [D1], [D2] citations. "
+            "Explicitly note duplicate/same-source lenses and unrelated outlier documents."
+        ),
     )
     agreements: List[SynthesisPoint] = Field(
         ...,
-        description="2 to 5 points where two or more documents agree or reinforce each other.",
+        description="0 to 5 genuine points where two or more documents agree (empty list if unrelated).",
     )
     contradictions: List[SynthesisPoint] = Field(
         ...,
@@ -45,7 +49,11 @@ class MultiDocSynthesisOutput(BaseModel):
     )
     unique_insights: List[UniqueDocInsight] = Field(
         ...,
-        description="One distinct takeaway contributed by each compared document.",
+        description="Exactly one distinct takeaway per compared document [D1]..[Dn].",
+    )
+    outlier_notes: List[str] = Field(
+        ...,
+        description="Notes calling out documents on a different topic/domain or duplicate sources (empty list if none).",
     )
     open_questions: List[str] = Field(
         ...,
@@ -56,13 +64,28 @@ class MultiDocSynthesisOutput(BaseModel):
 SYNTHESIS_SCHEMA = enforce_strict_json_schema(MultiDocSynthesisOutput.model_json_schema())
 
 
+def _content_fingerprint(doc: Dict[str, Any]) -> str:
+    text = (doc.get("full_text") or "").strip()
+    if not text:
+        text = json.dumps(doc.get("summary_data") or {}, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+
+
 def _build_doc_context(docs: List[Dict[str, Any]]) -> str:
     blocks = []
-    for idx, doc in enumerate(docs, start=1):
+    fp_counts: Dict[str, int] = {}
+    fingerprints = [_content_fingerprint(d) for d in docs]
+    for fp in fingerprints:
+        fp_counts[fp] = fp_counts.get(fp, 0) + 1
+
+    for idx, (doc, fp) in enumerate(zip(docs, fingerprints), start=1):
         sdata = doc.get("summary_data") or {}
+        lens_name = doc.get("lens") or sdata.get("lens") or "default"
+        dup_note = "SAME_SOURCE_CLUSTER" if fp_counts[fp] > 1 else "DISTINCT_SOURCE"
         excerpt = (doc.get("full_text") or "")[:3200]
         blocks.append(
-            f"=== [D{idx}] {doc.get('source_label', f'Document {idx}')} ({doc.get('source_type', 'text')}) ===\n"
+            f"=== [D{idx}] {doc.get('source_label', f'Document {idx}')} "
+            f"(type={doc.get('source_type', 'text')}, lens={lens_name}, cluster={dup_note}, fp={fp}) ===\n"
             f"Summary: {sdata.get('summary', '')}\n"
             f"Sentiment/Tone: {sdata.get('sentiment', 'N/A')} / {sdata.get('tone', 'N/A')}\n"
             f"Source Excerpt:\n{excerpt}"
@@ -82,9 +105,11 @@ class SynthesisService:
             "You are given 2 to 5 documents labeled [D1], [D2], etc. "
             "CRITICAL RULES:\n"
             "1. Compare ONLY facts, arguments, and figures explicitly present in [D1]..[Dn].\n"
-            "2. Cite documents inline using [D1], [D2], etc., and populate `doc_ids` with 1-based integers.\n"
-            "3. Surface genuine agreements, factual or framing contradictions, and unique insights per document.\n"
-            f"4. Write all output fields in {target_language}."
+            "2. Respect `cluster` and `fp`: if multiple docs share `SAME_SOURCE_CLUSTER`, explain they are different lenses/views of the same source rather than independent corroboration.\n"
+            "3. Never force unrelated documents into `agreements`—return `[]` if there is no real overlap, and list domain mismatches in `outlier_notes`.\n"
+            "4. `unique_insights` MUST include exactly one entry for EVERY doc_id from 1 to N so minority/outlier docs are never collapsed.\n"
+            "5. Cite inline with [D1], [D2] and write all fields in "
+            f"{target_language}."
         )
 
         attempts = [
@@ -107,7 +132,7 @@ class SynthesisService:
                     "response_format": {
                         "type": "json_schema",
                         "json_schema": {
-                            "name": "article_intelligence_compare_v5",
+                            "name": "article_intelligence_compare_v6",
                             "strict": strict_mode,
                             "schema": SYNTHESIS_SCHEMA,
                         },
@@ -126,11 +151,12 @@ class SynthesisService:
                         "history_id": d["history_id"],
                         "title": d["source_label"],
                         "source_type": d["source_type"],
+                        "fingerprint": _content_fingerprint(d),
                     }
                     for idx, d in enumerate(docs, start=1)
                 ]
                 return result
-            except (BadRequestError, ValidationError, ValueError) as exc:
+            except (APIError, ValidationError, ValueError) as exc:
                 last_err = exc
 
         raise RuntimeError(f"Cross-document synthesis failed: {last_err}")
