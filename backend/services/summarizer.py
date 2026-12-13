@@ -159,7 +159,10 @@ class SummarizerService:
 
         length_rules = {
             "Short": "Keep the summary concise (1-2 short paragraphs or 4-5 tight bullet points).",
-            "Detailed": "Provide a thorough, multi-section Markdown breakdown covering all main arguments and evidence.",
+            "Detailed": (
+                "Provide a thorough, multi-section Markdown breakdown covering all main arguments and evidence. "
+                "Do not start summary with a # document title heading."
+            ),
             "Key points": "Format the summary exclusively as crisp, high-signal Markdown bullet points.",
         }
         level_rules = {
@@ -173,7 +176,8 @@ class SummarizerService:
             "The source text is split into numbered paragraphs labeled [P1], [P2], etc. "
             "CRITICAL GROUNDING RULES:\n"
             "1. Base every statement strictly on the provided source text—never invent facts, numbers, or claims.\n"
-            "2. Inside the Markdown `summary`, append inline paragraph citations like [P1] or [P3] at the end of sentences or bullets.\n"
+            "2. Inside the Markdown `summary`, append inline paragraph citations like [P1] or [P3] at the end of sentences or bullets. "
+            "Do not start summary with a # document title heading.\n"
             "3. In `citations`, provide 3 to 5 of the most important factual takeaways. Each `anchor_quote` MUST be copied "
             "VERBATIM (exact words, untranslated, 8 to 25 words) from the cited paragraph so our backend can verify it.\n"
             f"4. Write all analytical output fields (including `lens_data`) in {target_language}. "
@@ -244,4 +248,5 @@ class SummarizerService:
                 ],
             )
         )
-        return (response.choices[0].message.content or "").strip()
+        return (response.choices[0].message.content or "").strip()git commit -m "chore(summarizer): suppress leading document title heading in summaries"
+    

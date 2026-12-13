@@ -24,6 +24,19 @@ const API_BASE = import.meta.env.DEV
 
 const ACTIVE_HISTORY_STORAGE_KEY = 'ai_active_history_id';
 
+function extractLeadingHeading(markdownText) {
+  if (!markdownText) return '';
+  const match = String(markdownText).match(/^\s*#{1,3}\s+([^\n]+)\n+/);
+  return match ? match[1].trim() : '';
+}
+
+function normalizeSummaryMarkdown(markdownText) {
+  if (!markdownText) return '';
+  return String(markdownText)
+    .replace(/^\s*#{1,3}\s+[^\n]+\n+/, '')
+    .trim();
+}
+
 function linkifyCitations(markdownText) {
   if (!markdownText) return '';
   return String(markdownText).replace(/\[((?:P?\d+)(?:\s*,\s*P?\d+)*)\]/g, (match, group) => {
@@ -146,6 +159,9 @@ export default function App() {
     currentSummary?.paragraphs?.length > 0
       ? currentSummary.paragraphs
       : fallbackParagraphs(currentFullText);
+
+  const summaryHeading = extractLeadingHeading(currentSummary?.summary || '');
+  const cleanSummaryBody = normalizeSummaryMarkdown(currentSummary?.summary || '');
 
   const markdownComponents = {
     a: ({ href, children, ...props }) => {
@@ -446,9 +462,9 @@ export default function App() {
   };
 
   const handleCopy = async () => {
-    if (!currentSummary?.summary) return;
+    if (!cleanSummaryBody) return;
     try {
-      await navigator.clipboard.writeText(currentSummary.summary);
+      await navigator.clipboard.writeText(cleanSummaryBody);
       setCopied(true);
       showToast('Summary copied to clipboard!');
       setTimeout(() => setCopied(false), 2000);
@@ -458,7 +474,7 @@ export default function App() {
   };
 
   const handleSpeak = async () => {
-    if (!currentSummary?.summary) return;
+    if (!cleanSummaryBody) return;
     if (isSpeaking || isGeneratingAudio) {
       stopSpeech();
       return;
@@ -472,7 +488,7 @@ export default function App() {
       const response = await fetch(`${API_BASE}/api/tts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: currentSummary.summary, language }),
+        body: JSON.stringify({ text: cleanSummaryBody, language }),
         signal: controller.signal,
       });
 
@@ -514,7 +530,7 @@ export default function App() {
   const handleDownloadTxt = () => {
     if (!currentSummary) return;
     const element = document.createElement('a');
-    const file = new Blob([currentSummary.summary], { type: 'text/plain;charset=utf-8' });
+    const file = new Blob([cleanSummaryBody], { type: 'text/plain;charset=utf-8' });
     element.href = URL.createObjectURL(file);
     element.download = `${language}_Summary.txt`;
     document.body.appendChild(element);
@@ -1552,9 +1568,16 @@ export default function App() {
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
                   <div className="md:col-span-2 prose prose-slate dark:prose-invert max-w-none text-slate-700 dark:text-slate-200 leading-relaxed text-lg">
-                    <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-4 border-b border-slate-200 dark:border-slate-800 pb-2">Article Summary</h3>
+                    <div className="mb-4 border-b border-slate-200 dark:border-slate-800 pb-2">
+                      <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 m-0">Article Summary</h3>
+                      {summaryHeading && (
+                        <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1 mb-0">
+                          {summaryHeading}
+                        </p>
+                      )}
+                    </div>
                     <ReactMarkdown components={markdownComponents}>
-                      {linkifyCitations(currentSummary.summary || '')}
+                      {linkifyCitations(cleanSummaryBody)}
                     </ReactMarkdown>
                   </div>
 
