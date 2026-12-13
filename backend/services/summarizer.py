@@ -3,9 +3,14 @@ import os
 from typing import Optional
 
 from dotenv import load_dotenv
-from groq import AsyncGroq, BadRequestError
+from groq import APIError, AsyncGroq
 from pydantic import BaseModel, ValidationError
 
+from services.chunker import (
+    map_reduce_digest,
+    needs_chunking,
+    select_relevant_paragraphs_for_chat,
+)
 from services.lenses import get_lens_config, normalize_lens, sanitize_lens_data
 from services.metrics import (
     compute_text_metrics,
@@ -13,12 +18,6 @@ from services.metrics import (
     index_paragraphs,
     sanitize_phase2_payload,
     verify_citations,
-)
-
-from services.chunker import (
-    map_reduce_digest,
-    needs_chunking,
-    select_relevant_paragraphs_for_chat,
 )
 
 load_dotenv()
@@ -53,6 +52,28 @@ def _build_kwargs(
     if response_format is not None:
         kwargs["response_format"] = response_format
     return kwargs
+
+
+def _repair_misplaced_claims(raw_content: str) -> str:
+    """Move top-level `claims` into `audit.claims` when models emit it at the root."""
+    try:
+        data = json.loads(raw_content)
+    except json.JSONDecodeError:
+        return raw_content
+
+    if not isinstance(data, dict):
+        return raw_content
+
+    top_claims = data.pop("claims", None)
+    if top_claims is not None:
+        audit = data.get("audit")
+        if not isinstance(audit, dict):
+            audit = {}
+            data["audit"] = audit
+        if not audit.get("claims") and isinstance(top_claims, list):
+            audit["claims"] = top_claims
+
+    return json.dumps(data, ensure_ascii=False)
 
 
 class SummarizerService:
@@ -91,10 +112,13 @@ class SummarizerService:
                 raw_content = (response.choices[0].message.content or "").strip()
                 if not raw_content:
                     raise ValueError("Model returned empty content.")
-                return output_model.model_validate_json(raw_content)
-            except (BadRequestError, ValidationError, ValueError) as exc:
+                repaired_content = _repair_misplaced_claims(raw_content)
+                return output_model.model_validate_json(repaired_content)
+            except (APIError, ValidationError, ValueError) as exc:
+                status = getattr(exc, "status_code", None)
                 print(
-                    f"[Summarizer] Attempt failed (lens={lens_cfg['schema_name']}, model={model_name}, strict={strict_mode}): {exc}"
+                    f"[Summarizer] Attempt failed (lens={lens_cfg['schema_name']}, "
+                    f"model={model_name}, strict={strict_mode}, status={status}): {exc}"
                 )
                 last_err = exc
 
@@ -115,21 +139,23 @@ class SummarizerService:
         chunk_meta = {"chunked": False, "chunk_count": 1}
 
         if needs_chunking(text):
-         digest_info = await map_reduce_digest(
-             paragraphs=paragraphs,
-             client=client,
-             model=SUMMARY_MODEL,
-             build_kwargs_fn=_build_kwargs,
-         )
-         prompt_source = (
-             "The following is a complete, section-by-section citation-anchored digest of a long document "
-             f"({len(paragraphs)} paragraphs across {digest_info['chunk_count']} sections). "
-             "Preserve the exact [P#] paragraph numbers and verbatim quotes in your final output:\n\n"
-             f"{digest_info['combined_digest']}"
-         )
-         chunk_meta = {"chunked": True, "chunk_count": digest_info["chunk_count"]}
+            digest_info = await map_reduce_digest(
+                paragraphs=paragraphs,
+                client=client,
+                model=SUMMARY_MODEL,
+                build_kwargs_fn=_build_kwargs,
+            )
+            prompt_source = (
+                "The following is a complete, section-by-section citation-anchored digest of a long document "
+                f"({len(paragraphs)} paragraphs across {digest_info['chunk_count']} sections). "
+                "Preserve the exact [P#] paragraph numbers and verbatim quotes in your final output:\n\n"
+                f"{digest_info['combined_digest']}"
+            )
+            chunk_meta = {"chunked": True, "chunk_count": digest_info["chunk_count"]}
         else:
-         prompt_source = f"Analyze and summarize this indexed source text:\n\n{format_indexed_text(paragraphs)}"
+            prompt_source = (
+                f"Analyze and summarize this indexed source text:\n\n{format_indexed_text(paragraphs)}"
+            )
 
         length_rules = {
             "Short": "Keep the summary concise (1-2 short paragraphs or 4-5 tight bullet points).",
@@ -156,7 +182,8 @@ class SummarizerService:
             f"{level_rules.get(reading_level, level_rules['General Public'])}\n"
             "6. For `audit`: estimate `fact_opinion_ratio` so fact_pct + opinion_pct + speculation_pct = 100. "
             "In `bias_radar`, flag loaded language, emotional triggers, and missing perspectives honestly (use empty lists if genuinely neutral). "
-            "In `claims`, verify whether the article itself provides data or named sources for each claim (`supported`, `partially_supported`, or `unverified`).\n"
+            "Put `claims` INSIDE `audit.claims` (NEVER as a top-level key), verifying whether the article provides data or named "
+            "sources for each claim (`supported`, `partially_supported`, or `unverified`).\n"
             "7. For `entities`: extract up to 8 high-signal People, Organizations, Locations, Dates, and statistical/financial Metrics with their [P#] paragraph_id.\n"
             "8. For `argument_map`: map the article's central `thesis`, 2-4 `supporting_points`, any `counterarguments` or caveats present in the text, and final `conclusion`.\n"
             f"9. {lens_cfg['prompt']}\n"
@@ -164,9 +191,9 @@ class SummarizerService:
         )
 
         messages = [
-         {"role": "system", "content": system_prompt},
-         {"role": "user", "content": prompt_source},
-     ]
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt_source},
+        ]
 
         validated = await SummarizerService._request_structured_summary(messages, lens_cfg)
         payload = validated.model_dump()
