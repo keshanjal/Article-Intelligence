@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Send,
   Loader2,
+  Layers,
 } from 'lucide-react';
 
 export default function CompareModal({
@@ -62,6 +63,12 @@ export default function CompareModal({
   }, [isOpen, authToken, historyIds, language, apiBase, onToast]);
 
   if (!isOpen) return null;
+
+  const docs = result?.documents || [];
+  const fpCounts = docs.reduce((acc, d) => {
+    if (d.fingerprint) acc[d.fingerprint] = (acc[d.fingerprint] || 0) + 1;
+    return acc;
+  }, {});
 
   const handleChat = async (e) => {
     e.preventDefault();
@@ -126,15 +133,37 @@ export default function CompareModal({
           <>
             {/* Legend of Compared Documents */}
             <div className="flex flex-wrap gap-2">
-              {(result.documents || []).map((doc) => (
-                <span
-                  key={doc.doc_id}
-                  className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200"
-                >
-                  [D{doc.doc_id}] {doc.title}
-                </span>
-              ))}
+              {docs.map((doc) => {
+                const isSharedSource = doc.fingerprint && fpCounts[doc.fingerprint] > 1;
+                return (
+                  <span
+                    key={doc.doc_id}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200"
+                  >
+                    <span>[D{doc.doc_id}] {doc.title}</span>
+                    {isSharedSource && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                        Same source ×{fpCounts[doc.fingerprint]}
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
             </div>
+
+            {/* Source Cluster & Outlier Notes */}
+            {result.outlier_notes?.length > 0 && (
+              <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5">
+                <h3 className="text-xs font-bold uppercase text-amber-800 flex items-center gap-1.5">
+                  <Layers className="w-4 h-4" /> Source Cluster &amp; Outlier Notes
+                </h3>
+                <ul className="list-disc pl-5 space-y-1 text-xs text-amber-900">
+                  {result.outlier_notes.map((note, i) => (
+                    <li key={i}>{note}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {/* Executive Synthesis */}
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 prose prose-sm max-w-none">
@@ -147,17 +176,23 @@ export default function CompareModal({
                 <h3 className="text-xs font-bold uppercase text-emerald-800 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" /> Key Agreements
                 </h3>
-                {(result.agreements || []).map((item, i) => (
-                  <div key={i} className="p-3 rounded-lg bg-white border border-emerald-100 text-xs space-y-1">
-                    <p className="font-bold text-slate-800">{item.topic}</p>
-                    <p className="text-slate-600">{item.detail}</p>
-                  </div>
-                ))}
+                {result.agreements?.length > 0 ? (
+                  result.agreements.map((item, i) => (
+                    <div key={i} className="p-3 rounded-lg bg-white border border-emerald-100 text-xs space-y-1">
+                      <p className="font-bold text-slate-800">{item.topic}</p>
+                      <p className="text-slate-600">{item.detail}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs text-slate-500 bg-white p-3 rounded-lg">
+                    No genuine cross-source overlap detected across these documents.
+                  </p>
+                )}
               </div>
 
               <div className="p-4 rounded-xl bg-rose-50/50 border border-rose-200 space-y-2.5">
                 <h3 className="text-xs font-bold uppercase text-rose-800 flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4" /> Contradictions & Divergences
+                  <AlertTriangle className="w-4 h-4" /> Contradictions &amp; Divergences
                 </h3>
                 {result.contradictions?.length > 0 ? (
                   result.contradictions.map((item, i) => (
