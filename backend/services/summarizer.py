@@ -248,5 +248,5 @@ class SummarizerService:
                 ],
             )
         )
-        return (response.choices[0].message.content or "").strip()git commit -m "chore(summarizer): suppress leading document title heading in summaries"
+      
     
