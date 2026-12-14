@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey,Index, JSON
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -70,3 +70,26 @@ class ChatMessage(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     history = relationship("UserHistory", back_populates="messages")
+
+
+
+class AnalyticsEvent(Base):
+    __tablename__ = "analytics_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_type = Column(String(32), nullable=False)        # page_visit | analysis_generated | cross_compare
+    actor_type = Column(String(16), nullable=False)        # authenticated | guest
+    user_id = Column(Integer, nullable=True, index=True)   # Set when JWT is valid
+    visitor_id = Column(String(64), nullable=False, index=True)
+    lens = Column(String(40), nullable=True)
+    source_type = Column(String(24), nullable=True)
+    doc_count = Column(Integer, nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        index=True,
+    )
+
+    __table_args__ = (
+        Index("ix_analytics_type_actor_time", "event_type", "actor_type", "created_at"),
+    )

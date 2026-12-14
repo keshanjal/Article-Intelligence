@@ -1,11 +1,32 @@
+import hashlib
+import html
 import inspect
+import io
+import json
 import os
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import List, Literal, Optional
+
+import edge_tts
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, StreamingResponse
+from gtts import gTTS
+from pydantic import BaseModel, Field
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from auth import get_current_user, get_optional_user, router as auth_router
+from database import Base, engine, get_db
+from models import AnalyticsEvent, Base, ChatMessage, SummaryCache, User, UserHistory, UserIntegration
 from schemas import (
-   ChatRequest,
+    ChatRequest,
     CompareChatRequest,
     CompareRequest,
     CreateIntegrationRequest,
-    CreateShareLinkRequest, 
+    CreateShareLinkRequest,
     PodcastSummarizeRequest,
     PushWebhookRequest,
     TextSummarizeRequest,
@@ -14,7 +35,7 @@ from schemas import (
 )
 from services.extractor import ContentExtractor
 from services.lenses import normalize_lens
-from services.media_extractor import ( 
+from services.media_extractor import (
     AUDIO_EXTENSIONS,
     extract_youtube_video_id,
     fetch_youtube_transcript_segments,
@@ -23,31 +44,6 @@ from services.media_extractor import (
     transcribe_audio_with_groq,
 )
 from services.summarizer import SummarizerService, client as groq_client
-import re
-from datetime import datetime, timezone
-import hashlib
-import io
-import json
-from typing import Optional
-
-import edge_tts
-from fastapi import Request, Depends, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, HTMLResponse
-from gtts import gTTS
-from pydantic import BaseModel
-from sqlalchemy.orm import Session, joinedload, selectinload
-
-from auth import get_current_user, get_optional_user, router as auth_router
-from database import Base, engine, get_db
-from models import ChatMessage, SummaryCache, User, UserHistory
-from schemas import ChatRequest, TextSummarizeRequest, UrlSummarizeRequest
-from services.extractor import ContentExtractor
-from services.summarizer import SummarizerService
-
-import html
-import secrets
-from models import Base, SummaryCache, User, UserHistory, UserIntegration
 from services.synthesis import SynthesisService
 from services.webhooks import send_webhook
 
@@ -64,6 +60,54 @@ app.add_middleware(
 # Create tables on startup (fine for initial rollout; use Alembic later)
 # Base.metadata.create_all(bind=engine)
 app.include_router(auth_router)
+
+ANALYTICS_ADMIN_KEY = os.getenv("ANALYTICS_ADMIN_KEY", "")
+
+
+# --- Analytics Helpers ---
+def _actor_meta(current_user: Optional[User]) -> tuple[str, Optional[int]]:
+    if current_user is not None:
+        return "authenticated", current_user.id
+    return "guest", None
+
+
+def _visitor_id_from_request(request: Optional[Request], fallback: str = "server") -> str:
+    if request is None:
+        return fallback[:64]
+    raw = (request.headers.get("X-Visitor-Id") or fallback or "server").strip()
+    return (raw or "server")[:64]
+
+
+def record_analytics_event(
+    db: Session,
+    *,
+    event_type: str,
+    current_user: Optional[User],
+    visitor_id: str,
+    lens: Optional[str] = None,
+    source_type: Optional[str] = None,
+    doc_count: Optional[int] = None,
+) -> None:
+    actor_type, user_id = _actor_meta(current_user)
+    row = AnalyticsEvent(
+        event_type=event_type,
+        actor_type=actor_type,
+        user_id=user_id,
+        visitor_id=(visitor_id or "server")[:64],
+        lens=lens,
+        source_type=source_type,
+        doc_count=doc_count,
+    )
+    db.add(row)
+    db.commit()
+
+
+class AnalyticsEventIn(BaseModel):
+    event_type: Literal["page_visit", "analysis_generated", "cross_compare"]
+    visitor_id: str = Field(..., min_length=4, max_length=64)
+    lens: Optional[str] = None
+    source_type: Optional[str] = None
+    doc_count: Optional[int] = None
 
 
 # --- Helpers ---
@@ -104,6 +148,7 @@ async def get_or_create_summary(
     *,
     db: Session,
     current_user: Optional[User],
+    request: Optional[Request] = None,
     source_type: str,
     cache_identifier: str,
     source_label: str,
@@ -113,7 +158,6 @@ async def get_or_create_summary(
     reading_level: str,
     lens: str = "quick_brief",
     source_meta: Optional[dict] = None,
-    
 ):
     clean_lens = normalize_lens(lens)
     cache_key = build_cache_key(
@@ -170,7 +214,6 @@ async def get_or_create_summary(
             status_code=502,
             detail="AI analysis failed to validate structured output. Please retry.",
         )
-  
 
     # 3. Persist to SummaryCache & UserHistory
     cache_entry = SummaryCache(
@@ -189,6 +232,19 @@ async def get_or_create_summary(
     db.commit()
     db.refresh(cache_entry)
 
+    # 4. Record fresh analysis generation event
+    try:
+        record_analytics_event(
+            db,
+            event_type="analysis_generated",
+            current_user=current_user,
+            visitor_id=_visitor_id_from_request(request),
+            lens=clean_lens,
+            source_type=source_type,
+        )
+    except Exception as analytics_err:
+        print(f"[Analytics] Failed to record analysis_generated: {analytics_err}")
+
     history_row = record_history(db, current_user, cache_entry)
     return {
         "summary": json.dumps(parsed_json),
@@ -198,6 +254,81 @@ async def get_or_create_summary(
         "source_meta": resolved_meta,
         "history_id": history_row.id if history_row else None,
         "chat_history": [],
+    }
+
+
+# --- Analytics Endpoints ---
+@app.post("/api/analytics/event", status_code=202)
+def ingest_analytics_event(
+    payload: AnalyticsEventIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    record_analytics_event(
+        db,
+        event_type=payload.event_type,
+        current_user=current_user,
+        visitor_id=payload.visitor_id,
+        lens=payload.lens,
+        source_type=payload.source_type,
+        doc_count=payload.doc_count,
+    )
+    actor_type, _ = _actor_meta(current_user)
+    return {"ok": True, "actor_type": actor_type}
+
+
+@app.get("/api/analytics/summary")
+def get_analytics_summary(
+    days: int = 30,
+    x_analytics_key: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    if not ANALYTICS_ADMIN_KEY or x_analytics_key != ANALYTICS_ADMIN_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    since = datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 365)))
+
+    rows = (
+        db.query(
+            AnalyticsEvent.actor_type,
+            func.sum(case((AnalyticsEvent.event_type == "page_visit", 1), else_=0)).label("visits"),
+            func.count(
+                func.distinct(case((AnalyticsEvent.event_type == "page_visit", AnalyticsEvent.visitor_id)))
+            ).label("unique_visitors"),
+            func.sum(case((AnalyticsEvent.event_type == "analysis_generated", 1), else_=0)).label("analyses_generated"),
+            func.sum(case((AnalyticsEvent.event_type == "cross_compare", 1), else_=0)).label("cross_compares"),
+        )
+        .filter(AnalyticsEvent.created_at >= since)
+        .group_by(AnalyticsEvent.actor_type)
+        .all()
+    )
+
+    breakdown = {
+        "authenticated": {"visits": 0, "unique_visitors": 0, "analyses_generated": 0, "cross_compares": 0},
+        "guest": {"visits": 0, "unique_visitors": 0, "analyses_generated": 0, "cross_compares": 0},
+    }
+    for r in rows:
+        breakdown[r.actor_type] = {
+            "visits": int(r.visits or 0),
+            "unique_visitors": int(r.unique_visitors or 0),
+            "analyses_generated": int(r.analyses_generated or 0),
+            "cross_compares": int(r.cross_compares or 0),
+        }
+
+    total_visits = breakdown["authenticated"]["visits"] + breakdown["guest"]["visits"]
+    total_analyses = breakdown["authenticated"]["analyses_generated"] + breakdown["guest"]["analyses_generated"]
+    total_compares = breakdown["authenticated"]["cross_compares"] + breakdown["guest"]["cross_compares"]
+
+    return {
+        "window_days": days,
+        "totals": {
+            "visits": total_visits,
+            "analyses_generated": total_analyses,
+            "cross_compares": total_compares,
+            "generation_rate": round((total_analyses + total_compares) / total_visits, 4) if total_visits else 0.0,
+        },
+        "by_actor": breakdown,
     }
 
 
@@ -219,6 +350,7 @@ def health_check():
 @app.post("/api/summarize/text")
 async def summarize_text(
     req: TextSummarizeRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
@@ -231,6 +363,7 @@ async def summarize_text(
     return await get_or_create_summary(
         db=db,
         current_user=current_user,
+        request=request,
         source_type="text",
         cache_identifier=text_hash,
         source_label=preview_label,
@@ -238,12 +371,14 @@ async def summarize_text(
         target_language=req.target_language,
         length_format=req.length_format,
         reading_level=req.reading_level,
-        lens=req.lens, 
+        lens=req.lens,
     )
+
 
 @app.post("/api/summarize/url")
 async def summarize_url(
     req: UrlSummarizeRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
@@ -258,6 +393,7 @@ async def summarize_url(
     return await get_or_create_summary(
         db=db,
         current_user=current_user,
+        request=request,
         source_type="url",
         cache_identifier=clean_url,
         source_label=clean_url,
@@ -271,6 +407,7 @@ async def summarize_url(
 
 @app.post("/api/summarize/file")
 async def summarize_file(
+    request: Request,
     file: UploadFile = File(...),
     target_language: str = Form("English"),
     length_format: str = Form("Short"),
@@ -284,7 +421,7 @@ async def summarize_file(
     filename = file.filename or "Uploaded File"
     is_audio = filename.lower().endswith(AUDIO_EXTENSIONS)
 
-    async def extract_file():  #  (async to support Groq Whisper for audio uploads)
+    async def extract_file():
         try:
             if is_audio:
                 segments = await transcribe_audio_with_groq(
@@ -306,6 +443,7 @@ async def summarize_file(
     return await get_or_create_summary(
         db=db,
         current_user=current_user,
+        request=request,
         source_type="podcast" if is_audio else "file",
         cache_identifier=file_hash,
         source_label=filename,
@@ -317,9 +455,10 @@ async def summarize_file(
     )
 
 
-@app.post("/api/summarize/youtube") 
+@app.post("/api/summarize/youtube")
 async def summarize_youtube(
     req: YouTubeSummarizeRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
@@ -354,6 +493,7 @@ async def summarize_youtube(
     return await get_or_create_summary(
         db=db,
         current_user=current_user,
+        request=request,
         source_type="youtube",
         cache_identifier=video_id,
         source_label=label,
@@ -365,9 +505,10 @@ async def summarize_youtube(
     )
 
 
-@app.post("/api/summarize/podcast") 
+@app.post("/api/summarize/podcast")
 async def summarize_podcast(
     req: PodcastSummarizeRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
@@ -396,6 +537,7 @@ async def summarize_podcast(
     return await get_or_create_summary(
         db=db,
         current_user=current_user,
+        request=request,
         source_type="podcast",
         cache_identifier=clean_url,
         source_label=clean_url,
@@ -405,6 +547,7 @@ async def summarize_podcast(
         reading_level=req.reading_level,
         lens=req.lens,
     )
+
 
 # --- Chat ---
 @app.post("/api/chat")
@@ -422,7 +565,6 @@ async def chat_article(
         target_language=req.language,
     )
 
-    # Persist Q&A if signed in and linked to a history item owned by this user
     if current_user and req.history_id:
         history_row = db.query(UserHistory).filter(
             UserHistory.id == req.history_id,
@@ -484,7 +626,6 @@ async def text_to_speech(request: TTSRequest):
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty")
 
-    # 1. Try Edge-TTS first (Neural voices)
     try:
         voice = VOICE_MAP.get(request.language, "en-US-AriaNeural")
         communicate = edge_tts.Communicate(clean_text, voice)
@@ -498,7 +639,6 @@ async def text_to_speech(request: TTSRequest):
     except Exception as e:
         print(f"[TTS] edge-tts failed ({e}), falling back to gTTS...")
 
-    # 2. Fallback to gTTS
     try:
         audio_buffer = io.BytesIO()
         lang_code = GTTS_LANG_MAP.get(request.language, "en")
@@ -528,6 +668,7 @@ def _load_user_history_docs(db: Session, user_id: int, history_ids: List[int]) -
             "history_id": r.id,
             "source_type": r.summary.source_type,
             "source_label": r.summary.source_label,
+            "lens": r.summary.lens or "quick_brief",
             "summary_data": r.summary.summary_json,
             "full_text": r.summary.full_text,
         }
@@ -538,12 +679,24 @@ def _load_user_history_docs(db: Session, user_id: int, history_ids: List[int]) -
 @app.post("/api/workspace/compare")
 async def compare_history_items(
     req: CompareRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     docs = _load_user_history_docs(db, current_user.id, req.history_ids)
     try:
-        return await SynthesisService.compare_documents(docs, target_language=req.target_language)
+        result = await SynthesisService.compare_documents(docs, target_language=req.target_language)
+        try:
+            record_analytics_event(
+                db,
+                event_type="cross_compare",
+                current_user=current_user,
+                visitor_id=_visitor_id_from_request(request),
+                doc_count=len(req.history_ids),
+            )
+        except Exception as analytics_err:
+            print(f"[Analytics] Failed to record cross_compare: {analytics_err}")
+        return result
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Synthesis failed: {str(e)}")
 
@@ -641,8 +794,6 @@ def render_og_share_preview(slug: str, request: Request, db: Session = Depends(g
     else:
         frontend_url = os.getenv("FRONTEND_URL", "https://article-intelligence-seven.vercel.app").rstrip("/")
 
-
-    safe_slug = html.escape(slug)
     app_target = f"{frontend_url}/?s={html.escape(slug)}"
 
     if not row:
@@ -772,6 +923,7 @@ async def push_to_webhook(
         return {"status": "sent", "provider": target_provider}
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Webhook delivery failed: {str(e)}")
+
 
 # --- History ---
 @app.get("/api/history")

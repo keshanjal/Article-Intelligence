@@ -23,6 +23,24 @@ const API_BASE = import.meta.env.DEV
   : 'https://article-intelligence-api.onrender.com';
 
 const ACTIVE_HISTORY_STORAGE_KEY = 'ai_active_history_id';
+const VISITOR_ID_STORAGE_KEY = 'ai_visitor_id';
+const SESSION_VISIT_TRACKED_KEY = 'ai_visit_tracked';
+
+function getVisitorId() {
+  try {
+    let id = localStorage.getItem(VISITOR_ID_STORAGE_KEY);
+    if (!id) {
+      id =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(VISITOR_ID_STORAGE_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'guest-browser';
+  }
+}
 
 function extractLeadingHeading(markdownText) {
   if (!markdownText) return '';
@@ -95,6 +113,33 @@ export default function App() {
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
+
+  // Track one page_visit per browser session (authenticated vs guest determined by token)
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(SESSION_VISIT_TRACKED_KEY)) return;
+      sessionStorage.setItem(SESSION_VISIT_TRACKED_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+
+    const visitorId = getVisitorId();
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Visitor-Id': visitorId,
+    };
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+    fetch(`${API_BASE}/api/analytics/event`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        event_type: 'page_visit',
+        visitor_id: visitorId,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  }, [authToken]);
 
   // Input fields
   const [textInput, setTextInput] = useState('');
@@ -338,7 +383,6 @@ export default function App() {
       const data = await response.json();
       setHistoryItems(data);
 
-      // Restore last open summary + chat once after a page refresh (F5)
       if (!hasRestoredSessionRef.current) {
         hasRestoredSessionRef.current = true;
         const savedId = sessionStorage.getItem(ACTIVE_HISTORY_STORAGE_KEY);
@@ -354,14 +398,12 @@ export default function App() {
     }
   }, [authToken, handleLogout, handleSelectHistoryItem, showToast]);
 
-  // Load history automatically when signed in
   useEffect(() => {
     if (authToken) {
       fetchHistory(authToken);
     }
   }, [authToken, fetchHistory]);
 
-  // Save preferences to LocalStorage whenever they change
   useEffect(() => {
     localStorage.setItem('ai_pref_lang', language);
     localStorage.setItem('ai_pref_len', summaryLength);
@@ -369,7 +411,6 @@ export default function App() {
     localStorage.setItem('ai_pref_lens', lens);
   }, [language, summaryLength, readingLevel, lens]);
 
-  // Check if opened via Right-Click Context Menu
   useEffect(() => {
     if (window.chrome && chrome.storage) {
       chrome.storage.local.get(['ai_ext_mode', 'ai_ext_text', 'ai_ext_url'], (result) => {
@@ -383,7 +424,6 @@ export default function App() {
     }
   }, []);
 
-  // Load read-only shared analysis when opened via /?s=<slug>
   useEffect(() => {
     const slug = new URLSearchParams(window.location.search).get('s');
     if (!slug) return;
@@ -703,7 +743,10 @@ export default function App() {
 
     setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
 
-    const authHeaders = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+    const requestHeaders = {
+      'X-Visitor-Id': getVisitorId(),
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    };
 
     try {
       let response;
@@ -717,7 +760,7 @@ export default function App() {
         if (extraction?.isYouTube && extraction?.url) {
           response = await fetch(`${API_BASE}/api/summarize/youtube`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            headers: { 'Content-Type': 'application/json', ...requestHeaders },
             body: JSON.stringify({
               url: extraction.url,
               video_title: extraction.title || null,
@@ -732,7 +775,7 @@ export default function App() {
           if (!extraction || !extraction.text) throw new Error('Could not read text from this page.');
           response = await fetch(`${API_BASE}/api/summarize/text`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            headers: { 'Content-Type': 'application/json', ...requestHeaders },
             body: JSON.stringify({
               content: extraction.text,
               target_language: targetLanguage,
@@ -745,7 +788,7 @@ export default function App() {
       } else if (inputMode === 'text') {
         response = await fetch(`${API_BASE}/api/summarize/text`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          headers: { 'Content-Type': 'application/json', ...requestHeaders },
           body: JSON.stringify({
             content: textInput,
             target_language: targetLanguage,
@@ -758,7 +801,7 @@ export default function App() {
         const ytUrl = inputMode === 'youtube' ? youtubeInput : urlInput;
         response = await fetch(`${API_BASE}/api/summarize/youtube`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          headers: { 'Content-Type': 'application/json', ...requestHeaders },
           body: JSON.stringify({
             url: ytUrl,
             target_language: targetLanguage,
@@ -770,7 +813,7 @@ export default function App() {
       } else if (inputMode === 'podcast') {
         response = await fetch(`${API_BASE}/api/summarize/podcast`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          headers: { 'Content-Type': 'application/json', ...requestHeaders },
           body: JSON.stringify({
             url: podcastInput,
             target_language: targetLanguage,
@@ -782,7 +825,7 @@ export default function App() {
       } else if (inputMode === 'url') {
         response = await fetch(`${API_BASE}/api/summarize/url`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          headers: { 'Content-Type': 'application/json', ...requestHeaders },
           body: JSON.stringify({
             url: urlInput,
             target_language: targetLanguage,
@@ -800,7 +843,7 @@ export default function App() {
         formData.append('lens', targetLens);
         response = await fetch(`${API_BASE}/api/summarize/file`, {
           method: 'POST',
-          headers: authHeaders,
+          headers: requestHeaders,
           body: formData,
         });
       }
@@ -955,7 +998,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 sm:p-8 font-sans text-slate-800 dark:text-slate-100 pb-24 relative transition-colors duration-200">
-      {/* Subtle ambient aura (Light + Dark) */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-x-0 top-0 h-80 overflow-hidden"
@@ -964,7 +1006,6 @@ export default function App() {
       </div>
 
       <div className="relative z-10 max-w-4xl mx-auto">
-        {/* Top Auth, Theme & History Bar */}
         <div className="flex flex-wrap items-center justify-end gap-2 mb-8">
           {currentSummary && (
             <button
@@ -1027,7 +1068,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Hero Header */}
         <header className="mb-9 text-center space-y-2.5">
           <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-semibold tracking-wider uppercase leading-none bg-white/85 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-500/20 shadow-2xs">
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -1538,7 +1578,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Unified dark surface across Metrics, LensDashboard, Sentiment/Tone, Summary, Audit, Entities & MindMap */}
               <div id="summary-content" className="dark:bg-slate-900 dark:text-slate-100 rounded-xl">
                 <MetricsStrip
                   metrics={currentSummary.metrics}
@@ -1664,7 +1703,6 @@ export default function App() {
                 />
               </div>
 
-              {/* Chat Interface */}
               {!sharedViewMeta && (
                 <div className="mt-12 border-t border-slate-100 dark:border-slate-800 pt-8">
                   <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-4 flex items-center">
