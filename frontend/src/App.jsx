@@ -2,19 +2,18 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
   FileText, Link as LinkIcon, Upload, Globe, ArrowRight, ArrowLeft, Plus, Copy, Check, Loader2,
-  Volume2, Square, FileDown, Sparkles, CheckCircle2, XCircle, Brain, Activity, BookOpen,
-  MessageSquare, Send, Trash2, X, Monitor, LogIn, LogOut, History, Zap, ShieldCheck, Video, Mic, Play, Sun, Moon, Share2
+  Volume2, Square, FileDown, Sparkles, CheckCircle2, XCircle, Brain,
+  Send, Trash2, X, Monitor, LogIn, LogOut, History, Zap, Video, Mic, Play, Sun, Moon, Share2, PanelRight
 } from 'lucide-react';
 import AuthModal from './components/AuthModal';
 import HistorySidebar from './components/HistorySidebar';
 import MetricsStrip from './components/MetricsStrip';
 import SourceDrawer from './components/SourceDrawer';
-import AuditPanel from './components/AuditPanel';
-import EntitiesPanel from './components/EntitiesPanel';
-import ArgumentMindMap from './components/ArgumentMindMap';
-import LensDashboard, { LENS_OPTIONS, LENS_LABEL_MAP } from './components/LensDashboard';
+import { LENS_OPTIONS, LENS_LABEL_MAP } from './components/LensDashboard';
 import ShareModal from './components/ShareModal';
 import CompareModal from './components/CompareModal';
+import AnalysisTabs from './components/AnalysisTabs';
+import RightRail from './components/RightRail';
 
 import { SAMPLE_ANALYSES } from './data/sampleAnalyses';
 
@@ -190,6 +189,8 @@ export default function App() {
     paragraphId: null,
     quote: '',
   });
+  const [rightRailOpen, setRightRailOpen] = useState(true);
+  const [rightRailTab, setRightRailTab] = useState('sources'); // 'sources' | 'chat'
 
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [compareIds, setCompareIds] = useState([]);
@@ -198,6 +199,8 @@ export default function App() {
 
   const openCitation = useCallback((paragraphId, quote = '') => {
     setSourceDrawer({ isOpen: true, paragraphId: Number(paragraphId), quote });
+    setRightRailTab('sources');
+    setRightRailOpen(true);
   }, []);
 
   const currentParagraphs =
@@ -1005,7 +1008,7 @@ export default function App() {
         <div className="mx-auto -mt-24 h-72 w-[46rem] rounded-full bg-gradient-to-b from-blue-400/20 via-indigo-300/15 to-transparent dark:from-blue-500/20 dark:via-indigo-500/10 blur-3xl" />
       </div>
 
-      <div className="relative z-10 max-w-4xl mx-auto">
+      <div className="relative z-10 max-w-6xl mx-auto">
         <div className="flex flex-wrap items-center justify-end gap-2 mb-8">
           {currentSummary && (
             <button
@@ -1429,9 +1432,9 @@ export default function App() {
           )}
 
           {currentSummary && !isLoading && (
-            <div className={`bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-8 relative overflow-hidden ${currentSummary.isSample ? '' : 'mt-8'}`}>
+            <div className={`bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-5 sm:p-7 relative overflow-hidden ${currentSummary.isSample ? '' : 'mt-8'}`}>
               {isViewingOlderHistory && (
-                <div className="mb-4 -mt-2 px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-800/80 rounded-xl flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="mb-4 px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-800/80 rounded-xl flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span className="text-blue-800 dark:text-blue-200 font-medium">
                     Viewing an older saved analysis from your history
                   </span>
@@ -1454,7 +1457,7 @@ export default function App() {
                 </div>
               )}
 
-              <div className="sticky top-0 z-10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex flex-col sm:flex-row justify-between items-start sm:items-center pt-2 pb-4 mb-6 border-b border-slate-100 dark:border-slate-800 gap-4">
+              <div className="sticky top-0 z-10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex flex-col sm:flex-row justify-between items-start sm:items-center pt-1 pb-4 mb-5 border-b border-slate-100 dark:border-slate-800 gap-4">
                 <div className="flex flex-col">
                   <div className="flex items-center gap-2">
                     <h2 className="text-2xl font-bold text-slate-800 dark:text-slate-100">{language} Analysis</h2>
@@ -1472,6 +1475,19 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRightRailOpen((prev) => !prev)}
+                    className={`flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-colors ${
+                      rightRailOpen
+                        ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                    title="Toggle docked Sources [P#] & Chat rail"
+                  >
+                    <PanelRight className="w-4 h-4" />
+                    <span>{rightRailOpen ? 'Hide Rail' : 'Sources & Chat'}</span>
+                  </button>
                   <button
                     onClick={handleSpeak}
                     className={`flex items-center space-x-1.5 px-3.5 py-2 text-sm font-medium rounded-xl transition-colors ${
@@ -1509,7 +1525,7 @@ export default function App() {
               </div>
 
               {currentSourceMeta?.chapters?.length > 0 && (
-                <div className="mb-6 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="mb-5 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                       {currentSourceMeta.media_type === 'youtube' ? (
@@ -1578,181 +1594,54 @@ export default function App() {
                 </div>
               )}
 
-              <div id="summary-content" className="dark:bg-slate-900 dark:text-slate-100 rounded-xl">
-                <MetricsStrip
-                  metrics={currentSummary.metrics}
-                  semanticComplexity={currentSummary.semantic_complexity}
-                  citations={currentSummary.citations}
-                />
-                <div className="mb-8 pb-8 border-b border-slate-100 dark:border-slate-800 [&>div]:!bg-slate-950/60 [&>div]:!border-slate-800">
-                  <LensDashboard
-                    lens={currentSummary.lens || lens}
-                    lensData={currentSummary.lens_data}
+              {/* Split Center Analysis Tabs + Docked Right Rail (Sources [P#] | Chat) */}
+              <div
+                id="summary-content"
+                className="flex flex-col lg:flex-row min-h-[640px] lg:h-[calc(100vh-190px)] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+              >
+                <div className="flex-1 min-w-0 overflow-y-auto p-5 sm:p-6">
+                  <MetricsStrip
+                    metrics={currentSummary.metrics}
+                    semanticComplexity={currentSummary.semantic_complexity}
+                    citations={currentSummary.citations}
+                  />
+                  <AnalysisTabs
+                    summaryData={currentSummary}
+                    activeLens={lens}
+                    summaryHeading={summaryHeading}
+                    cleanSummaryBody={cleanSummaryBody}
+                    markdownComponents={markdownComponents}
+                    linkifyCitations={linkifyCitations}
+                    paragraphs={currentParagraphs}
                     onSelectCitation={(pid, quote) => openCitation(pid, quote)}
                     onCopySuccess={(msg) => showToast(msg)}
                   />
                 </div>
-                <div className="flex flex-wrap gap-4 mb-8">
-                  <div className="flex items-center px-4 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg">
-                    <Activity className="w-4 h-4 text-blue-500 mr-2" />
-                    <span className="text-sm font-semibold text-slate-600 dark:text-slate-300 mr-2">Sentiment:</span>
-                    <span className="text-sm font-bold text-slate-800 dark:text-slate-100">{currentSummary.sentiment}</span>
-                  </div>
-                  <div className="flex items-center px-4 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg">
-                    <BookOpen className="w-4 h-4 text-purple-500 mr-2" />
-                    <span className="text-sm font-semibold text-slate-600 dark:text-slate-300 mr-2">Tone:</span>
-                    <span className="text-sm font-bold text-slate-800 dark:text-slate-100">{currentSummary.tone}</span>
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                  <div className="md:col-span-2 prose prose-slate dark:prose-invert max-w-none text-slate-700 dark:text-slate-200 leading-relaxed text-lg">
-                    <div className="mb-4 border-b border-slate-200 dark:border-slate-800 pb-2">
-                      <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 m-0">Article Summary</h3>
-                      {summaryHeading && (
-                        <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1 mb-0">
-                          {summaryHeading}
-                        </p>
-                      )}
-                    </div>
-                    <ReactMarkdown components={markdownComponents}>
-                      {linkifyCitations(cleanSummaryBody)}
-                    </ReactMarkdown>
-                  </div>
-
-                  <div className="md:col-span-1">
-                    <div className="bg-blue-50/50 dark:bg-slate-950/60 border border-blue-100 dark:border-slate-800 rounded-xl p-5">
-                      <h3 className="text-sm font-bold text-blue-800 dark:text-blue-300 uppercase tracking-wider mb-4 flex items-center">
-                        <Brain className="w-4 h-4 mr-2" /> Key Vocabulary
-                      </h3>
-                      <ul className="space-y-4">
-                        {currentSummary.key_terms && currentSummary.key_terms.map((item, index) => (
-                          <li key={index} className="text-sm">
-                            <span className="font-bold text-slate-800 dark:text-slate-100 block mb-0.5">{item.term}</span>
-                            <span className="text-slate-600 dark:text-slate-300">{item.definition}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-
-                {currentSummary.citations && currentSummary.citations.length > 0 && (
-                  <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800">
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center">
-                        <ShieldCheck className="w-4 h-4 mr-2 text-emerald-600" />
-                        Grounded Source Citations
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => openCitation(1)}
-                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700"
-                      >
-                        Browse All Passages ({currentParagraphs.length})
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {currentSummary.citations.map((cit, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => openCitation(cit.paragraph_id, cit.anchor_quote)}
-                          className="text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-blue-300 hover:bg-blue-50/40 dark:hover:bg-slate-800/70 transition-all"
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300">
-                              P{cit.paragraph_id}
-                            </span>
-                            <span
-                              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                                cit.verified
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-amber-50 text-amber-700'
-                              }`}
-                            >
-                              {cit.verified ? 'Verified Quote' : 'Paraphrased'}
-                            </span>
-                          </div>
-                          <p className="text-sm font-medium text-slate-800 dark:text-slate-100 mb-1">{cit.claim}</p>
-                          {cit.anchor_quote && (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 italic line-clamp-2">
-                              “{cit.anchor_quote}”
-                            </p>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <AuditPanel
-                  audit={currentSummary.audit}
-                  onSelectCitation={(pid) => openCitation(pid)}
-                />
-
-                <EntitiesPanel
-                  entities={currentSummary.entities}
-                  onSelectCitation={(pid) => openCitation(pid)}
-                />
-
-                <ArgumentMindMap
-                  argumentMap={currentSummary.argument_map}
-                  onSelectCitation={(pid) => openCitation(pid)}
-                  onCopySuccess={(msg) => showToast(msg)}
+                <RightRail
+                  isOpen={rightRailOpen}
+                  onClose={() => setRightRailOpen(false)}
+                  activeTab={rightRailTab}
+                  onTabChange={setRightRailTab}
+                  paragraphs={currentParagraphs}
+                  activeParagraphId={sourceDrawer.paragraphId}
+                  activeQuote={sourceDrawer.quote}
+                  citations={currentSummary.citations || []}
+                  onSelectParagraph={(pid) =>
+                    setSourceDrawer((prev) => ({ ...prev, paragraphId: Number(pid), quote: '' }))
+                  }
+                  chatHistory={currentChatHistory}
+                  chatInput={currentChatInput}
+                  onChatInputChange={(val) =>
+                    setChatInputs((prev) => ({ ...prev, [inputMode]: val }))
+                  }
+                  onChatSubmit={handleChatSubmit}
+                  isChatting={isChatting}
+                  isSample={Boolean(currentSummary.isSample)}
+                  markdownComponents={markdownComponents}
+                  linkifyCitations={linkifyCitations}
                 />
               </div>
-
-              {!sharedViewMeta && (
-                <div className="mt-12 border-t border-slate-100 dark:border-slate-800 pt-8">
-                  <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-4 flex items-center">
-                    <MessageSquare className="w-5 h-5 mr-2 text-blue-600 dark:text-blue-400" /> Chat with this Article
-                  </h3>
-
-                  <div className="bg-slate-50 dark:bg-slate-950/60 rounded-xl p-4 mb-4 max-h-80 overflow-y-auto space-y-4">
-                    {currentChatHistory.length === 0 ? (
-                      <p className="text-slate-500 dark:text-slate-400 text-sm text-center py-4">Ask a specific question about the text. The AI will find the answer for you.</p>
-                    ) : (
-                      currentChatHistory.map((msg, idx) => (
-                        <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                          <div className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm ${msg.role === 'user' ? 'bg-blue-600 text-white rounded-br-none' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 rounded-bl-none shadow-sm'}`}>
-                            <div className={`prose prose-sm dark:prose-invert max-w-none ${msg.role === 'user' ? 'prose-invert' : ''}`}>
-                              <ReactMarkdown components={markdownComponents}>
-                                {linkifyCitations(String(msg.content || ''))}
-                              </ReactMarkdown>
-                            </div>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                    {isChatting && (
-                      <div className="flex justify-start">
-                        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-500 rounded-2xl rounded-bl-none px-4 py-3 text-sm shadow-sm flex items-center space-x-2">
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Searching article...</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <form onSubmit={handleChatSubmit} className="flex gap-2">
-                    <input
-                      type="text"
-                      value={currentChatInput}
-                      onChange={(e) => setChatInputs(prev => ({ ...prev, [inputMode]: e.target.value }))}
-                      placeholder={currentSummary?.isSample ? 'Sample preview — run a real analysis to chat...' : 'Ask a question...'}
-                      className="flex-1 p-3 border border-slate-300 dark:border-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-slate-950/80 text-slate-800 dark:text-slate-100"
-                      disabled={isChatting}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!currentChatInput.trim() || isChatting}
-                      className="bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
-                    >
-                      <Send className="w-5 h-5" />
-                    </button>
-                  </form>
-                </div>
-              )}
             </div>
           )}
         </div>
