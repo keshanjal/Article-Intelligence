@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import {
   FileText, Link as LinkIcon, Upload, Globe, ArrowRight, ArrowLeft, Plus, Copy, Check, Loader2,
   Volume2, Square, FileDown, Sparkles, CheckCircle2, XCircle, Brain,
-  Send, Trash2, X, Monitor, LogIn, LogOut, History, Zap, Video, Mic, Play, Sun, Moon, Share2, PanelRight
+  Send, Trash2, X, Monitor, LogIn, LogOut, History, Zap, Video, Mic, Play, Sun, Moon, Share2, PanelRight, PanelLeft
 } from 'lucide-react';
 import AuthModal from './components/AuthModal';
 import HistorySidebar from './components/HistorySidebar';
@@ -14,6 +14,7 @@ import ShareModal from './components/ShareModal';
 import CompareModal from './components/CompareModal';
 import AnalysisTabs from './components/AnalysisTabs';
 import RightRail from './components/RightRail';
+import HistoryRail from './components/HistoryRail';
 
 import { SAMPLE_ANALYSES } from './data/sampleAnalyses';
 
@@ -191,6 +192,7 @@ export default function App() {
   });
   const [rightRailOpen, setRightRailOpen] = useState(true);
   const [rightRailTab, setRightRailTab] = useState('sources'); // 'sources' | 'chat'
+  const [leftRailOpen, setLeftRailOpen] = useState(true);
 
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [compareIds, setCompareIds] = useState([]);
@@ -1475,6 +1477,17 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {authToken && !leftRailOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setLeftRailOpen(true)}
+                      className="hidden lg:flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      title="Show history rail"
+                    >
+                      <PanelLeft className="w-4 h-4" />
+                      <span>History</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setRightRailOpen((prev) => !prev)}
@@ -1594,11 +1607,28 @@ export default function App() {
                 </div>
               )}
 
-              {/* Split Center Analysis Tabs + Docked Right Rail (Sources [P#] | Chat) */}
+              {/* 3-Pane Workspace: HistoryRail + Center AnalysisTabs + Docked RightRail */}
               <div
                 id="summary-content"
                 className="flex flex-col lg:flex-row min-h-[640px] lg:h-[calc(100vh-190px)] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
               >
+                {authToken && (
+                  <HistoryRail
+                    isOpen={leftRailOpen}
+                    onClose={() => setLeftRailOpen(false)}
+                    items={historyItems}
+                    isLoading={isHistoryLoading}
+                    activeHistoryId={currentHistoryId}
+                    onSelect={handleSelectHistoryItem}
+                    onDelete={handleDeleteHistoryItem}
+                    onNewAnalysis={handleNewAnalysis}
+                    onCompareSelected={(ids) => {
+                      setCompareIds(ids);
+                      setIsCompareOpen(true);
+                    }}
+                  />
+                )}
+
                 <div className="flex-1 min-w-0 overflow-y-auto p-5 sm:p-6">
                   <MetricsStrip
                     metrics={currentSummary.metrics}
