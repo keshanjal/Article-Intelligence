@@ -214,7 +214,6 @@ class SummarizerService:
 
         return json.dumps(payload, ensure_ascii=False)
 
-   
     @staticmethod
     async def chat_with_article(
         article_text: str,

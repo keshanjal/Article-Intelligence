@@ -733,6 +733,7 @@ async def compare_history_chat(
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Cross-document Q&A failed: {str(e)}")
 
+
 # --- Phase 5: Public Share Links & OG Rich Preview Crawler Endpoint ---
 @app.post("/api/share/create")
 def create_share_link(

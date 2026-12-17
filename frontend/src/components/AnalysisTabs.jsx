@@ -17,8 +17,8 @@ import ArgumentMindMap from './ArgumentMindMap';
 
 const TABS = [
   { id: 'summary', label: 'Summary', Icon: FileText },
-  { id: 'lens', label: 'Lens Studio', Icon: Sparkles },
-  { id: 'audit', label: 'Fact & Bias Audit', Icon: ShieldCheck },
+  { id: 'lens', label: 'Lens', Icon: Sparkles },
+  { id: 'audit', label: 'Audit', Icon: ShieldCheck },
   { id: 'entities', label: 'Entities', Icon: Users },
   { id: 'mindmap', label: 'Mind Map', Icon: GitFork },
 ];
@@ -38,7 +38,7 @@ export default function AnalysisTabs({
   const [activeTab, setActiveTab] = useState(defaultTab);
 
   const lensKey = summaryData?.lens || activeLens || 'quick_brief';
-  const lensLabel = LENS_LABEL_MAP[lensKey] || 'Lens Studio';
+  const lensLabel = LENS_LABEL_MAP[lensKey] || 'Lens';
 
   const citationCount = summaryData?.citations?.length || 0;
   const entityCount = summaryData?.entities?.length || 0;
@@ -53,9 +53,9 @@ export default function AnalysisTabs({
 
   return (
     <div className="flex flex-col min-h-0">
-      {/* Sticky Underline Tab Bar */}
-      <div className="sticky top-0 z-10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 -mx-1 px-1 mb-6">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+      {/* Clean Underline Tab Bar */}
+      <div className="sticky top-0 z-10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 mb-5">
+        <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {TABS.map(({ id, label, Icon }) => {
             const isActive = activeTab === id;
             const badge = badgeFor(id);
@@ -65,17 +65,17 @@ export default function AnalysisTabs({
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`relative flex items-center gap-1.5 px-3.5 py-3 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors border-b-2 -mb-px ${
+                className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors border-b-2 -mb-px ${
                   isActive
                     ? 'border-blue-600 dark:border-blue-400 text-blue-700 dark:text-blue-300'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{displayLabel}</span>
                 {badge !== null && (
                   <span
-                    className={`ml-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
                       isActive
                         ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -91,53 +91,55 @@ export default function AnalysisTabs({
       </div>
 
       {/* Tab Content */}
-      <div className="min-h-[320px]">
+      <div className="min-h-[300px]">
         {activeTab === 'summary' && (
           <div className="space-y-6">
-            <div className="flex flex-wrap gap-3">
-              <div className="flex items-center px-3.5 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg text-sm">
-                <Activity className="w-4 h-4 text-blue-500 mr-2" />
-                <span className="font-semibold text-slate-500 dark:text-slate-400 mr-1.5">Sentiment:</span>
+            <div className="flex flex-wrap gap-2.5">
+              <div className="flex items-center px-3 py-1.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg text-xs">
+                <Activity className="w-3.5 h-3.5 text-blue-500 mr-1.5" />
+                <span className="font-semibold text-slate-500 dark:text-slate-400 mr-1">Sentiment:</span>
                 <span className="font-bold text-slate-800 dark:text-slate-100">{summaryData.sentiment || 'N/A'}</span>
               </div>
-              <div className="flex items-center px-3.5 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg text-sm">
-                <BookOpen className="w-4 h-4 text-purple-500 mr-2" />
-                <span className="font-semibold text-slate-500 dark:text-slate-400 mr-1.5">Tone:</span>
+              <div className="flex items-center px-3 py-1.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-lg text-xs">
+                <BookOpen className="w-3.5 h-3.5 text-purple-500 mr-1.5" />
+                <span className="font-semibold text-slate-500 dark:text-slate-400 mr-1">Tone:</span>
                 <span className="font-bold text-slate-800 dark:text-slate-100">{summaryData.tone || 'N/A'}</span>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-              <div className="xl:col-span-2 prose prose-slate dark:prose-invert max-w-none text-slate-700 dark:text-slate-200 leading-relaxed">
-                {summaryHeading && (
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3 mt-0">
-                    {summaryHeading}
-                  </p>
-                )}
-                <ReactMarkdown components={markdownComponents}>
-                  {linkifyCitations(cleanSummaryBody)}
-                </ReactMarkdown>
-              </div>
-
-              {summaryData.key_terms?.length > 0 && (
-                <div className="xl:col-span-1">
-                  <div className="bg-blue-50/50 dark:bg-slate-950/60 border border-blue-100 dark:border-slate-800 rounded-xl p-4">
-                    <h4 className="text-xs font-bold text-blue-800 dark:text-blue-300 uppercase tracking-wider mb-3 flex items-center">
-                      <Brain className="w-3.5 h-3.5 mr-1.5" /> Key Vocabulary
-                    </h4>
-                    <ul className="space-y-3">
-                      {summaryData.key_terms.map((item, idx) => (
-                        <li key={idx} className="text-xs">
-                          <span className="font-bold text-slate-800 dark:text-slate-100 block">{item.term}</span>
-                          <span className="text-slate-600 dark:text-slate-300">{item.definition}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
+            {/* Full-Width Summary Body */}
+            <div className="prose prose-slate dark:prose-invert max-w-none text-slate-700 dark:text-slate-200 leading-relaxed text-sm sm:text-base">
+              {summaryHeading && (
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2 mt-0">
+                  {summaryHeading}
+                </p>
               )}
+              <ReactMarkdown components={markdownComponents}>
+                {linkifyCitations(cleanSummaryBody)}
+              </ReactMarkdown>
             </div>
 
+            {/* Key Vocabulary Below Summary in a Clean Grid */}
+            {summaryData.key_terms?.length > 0 && (
+              <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
+                <h4 className="text-xs font-bold text-blue-800 dark:text-blue-300 uppercase tracking-wider mb-3 flex items-center">
+                  <Brain className="w-3.5 h-3.5 mr-1.5" /> Key Vocabulary
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {summaryData.key_terms.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3 rounded-xl bg-blue-50/40 dark:bg-slate-950/60 border border-blue-100 dark:border-slate-800 text-xs"
+                    >
+                      <span className="font-bold text-slate-800 dark:text-slate-100 block mb-0.5">{item.term}</span>
+                      <span className="text-slate-600 dark:text-slate-300 leading-relaxed">{item.definition}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Grounded Source Citations */}
             {citationCount > 0 && (
               <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
                 <div className="flex items-center justify-between mb-3">

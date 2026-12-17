@@ -1010,7 +1010,7 @@ export default function App() {
         <div className="mx-auto -mt-24 h-72 w-[46rem] rounded-full bg-gradient-to-b from-blue-400/20 via-indigo-300/15 to-transparent dark:from-blue-500/20 dark:via-indigo-500/10 blur-3xl" />
       </div>
 
-      <div className="relative z-10 max-w-6xl mx-auto">
+      <div className="relative z-10 max-w-[1440px] mx-auto">
         <div className="flex flex-wrap items-center justify-end gap-2 mb-8">
           {currentSummary && (
             <button
@@ -1610,7 +1610,7 @@ export default function App() {
               {/* 3-Pane Workspace: HistoryRail + Center AnalysisTabs + Docked RightRail */}
               <div
                 id="summary-content"
-                className="flex flex-col lg:flex-row min-h-[640px] lg:h-[calc(100vh-190px)] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                className="flex flex-col lg:flex-row min-h-[640px] lg:h-[calc(100vh-170px)] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
               >
                 {authToken && (
                   <HistoryRail

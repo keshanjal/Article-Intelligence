@@ -64,7 +64,7 @@ export default function HistoryRail({
   };
 
   return (
-    <aside className="hidden lg:flex w-[196px] shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 h-[calc(100vh-190px)] min-h-[640px] rounded-l-2xl overflow-hidden">
+    <aside className="hidden lg:flex w-[184px] shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 h-full overflow-hidden">
       {/* Top Action */}
       <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 shrink-0">
         <button

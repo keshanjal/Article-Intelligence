@@ -33,14 +33,12 @@ export default function RightRail({
   const activeParaRef = useRef(null);
   const chatEndRef = useRef(null);
 
-  // Scroll to active paragraph when jumping from a [P#] citation
   useEffect(() => {
     if (activeTab === 'sources' && activeParagraphId && activeParaRef.current) {
       activeParaRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [activeTab, activeParagraphId, isOpen]);
 
-  // Keep latest chat message in view
   useEffect(() => {
     if (activeTab === 'chat' && chatEndRef.current) {
       chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
@@ -58,14 +56,14 @@ export default function RightRail({
   if (!isOpen) return null;
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 w-[330px] max-w-[92vw] lg:static lg:z-auto lg:w-[340px] shrink-0 flex flex-col bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl lg:shadow-none">
+    <aside className="fixed inset-y-0 right-0 z-40 w-[300px] max-w-[92vw] lg:static lg:z-auto lg:w-[300px] shrink-0 flex flex-col bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-xl lg:shadow-none h-full">
       {/* Rail Header with Switchable Tabs */}
       <div className="h-12 px-2 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => onTabChange('sources')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'sources'
                 ? 'bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300'
                 : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -80,7 +78,7 @@ export default function RightRail({
           <button
             type="button"
             onClick={() => onTabChange('chat')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'chat'
                 ? 'bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300'
                 : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -109,10 +107,9 @@ export default function RightRail({
       {/* SOURCES [P#] TAB */}
       {activeTab === 'sources' && (
         <div className="flex-1 min-h-0 flex flex-col">
-          {/* Quick Cited Jump Bar + Prev/Next */}
           {paragraphs.length > 0 && (
             <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 shrink-0 bg-slate-50/70 dark:bg-slate-950/40">
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {citedIds.slice(0, 6).map((pid) => (
                   <button
                     key={pid}
@@ -151,7 +148,6 @@ export default function RightRail({
             </div>
           )}
 
-          {/* Paragraph List */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
             {paragraphs.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
