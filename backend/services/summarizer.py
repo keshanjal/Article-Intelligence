@@ -214,6 +214,7 @@ class SummarizerService:
 
         return json.dumps(payload, ensure_ascii=False)
 
+   
     @staticmethod
     async def chat_with_article(
         article_text: str,
@@ -234,19 +235,35 @@ class SummarizerService:
             f"Respond in {target_language} using clean Markdown."
         )
 
-        response = await client.chat.completions.create(
-            **_build_kwargs(
-                model=CHAT_MODEL,
-                temperature=0.1,
-                max_completion_tokens=1024,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {
-                        "role": "user",
-                        "content": f"Indexed Article:\n{indexed_text}\n\nQuestion: {question}",
-                    },
-                ],
-            )
-        )
-      
-    
+        models_to_try = [CHAT_MODEL]
+        if FALLBACK_SUMMARY_MODEL and FALLBACK_SUMMARY_MODEL != CHAT_MODEL:
+            models_to_try.append(FALLBACK_SUMMARY_MODEL)
+
+        last_err: Optional[Exception] = None
+        for model_name in models_to_try:
+            try:
+                response = await client.chat.completions.create(
+                    **_build_kwargs(
+                        model=model_name,
+                        temperature=0.1,
+                        max_completion_tokens=1024,
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {
+                                "role": "user",
+                                "content": f"Indexed Article:\n{indexed_text}\n\nQuestion: {question}",
+                            },
+                        ],
+                    )
+                )
+                content = ""
+                if response.choices and response.choices[0].message:
+                    content = (response.choices[0].message.content or "").strip()
+                if content:
+                    return content
+                last_err = ValueError("Empty content returned by chat model.")
+            except (APIError, ValueError) as exc:
+                print(f"[Chat] Attempt failed (model={model_name}): {exc}")
+                last_err = exc
+
+        raise RuntimeError(f"Chat completion failed: {last_err}")

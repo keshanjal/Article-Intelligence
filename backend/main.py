@@ -565,6 +565,13 @@ async def chat_article(
         target_language=req.language,
     )
 
+    clean_answer = (answer or "").strip()
+    if not clean_answer:
+        raise HTTPException(
+            status_code=502,
+            detail="AI chat returned an empty response. Please retry.",
+        )
+
     if current_user and req.history_id:
         history_row = db.query(UserHistory).filter(
             UserHistory.id == req.history_id,
@@ -572,10 +579,10 @@ async def chat_article(
         ).first()
         if history_row:
             db.add(ChatMessage(history_id=history_row.id, role="user", content=req.question.strip()))
-            db.add(ChatMessage(history_id=history_row.id, role="ai", content=answer))
+            db.add(ChatMessage(history_id=history_row.id, role="ai", content=clean_answer))
             db.commit()
 
-    return {"answer": answer}
+    return {"answer": clean_answer}
 
 
 # --- TTS ---
@@ -711,11 +718,20 @@ async def compare_history_chat(
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
     docs = _load_user_history_docs(db, current_user.id, req.history_ids)
     try:
-        answer = await SynthesisService.chat_across_documents(docs, req.question.strip(), target_language=req.language)
-        return {"answer": answer}
+        answer = await SynthesisService.chat_across_documents(
+            docs, req.question.strip(), target_language=req.language
+        )
+        clean_answer = (answer or "").strip()
+        if not clean_answer:
+            raise HTTPException(
+                status_code=502,
+                detail="Cross-document chat returned an empty response. Please retry.",
+            )
+        return {"answer": clean_answer}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Cross-document Q&A failed: {str(e)}")
-
 
 # --- Phase 5: Public Share Links & OG Rich Preview Crawler Endpoint ---
 @app.post("/api/share/create")
